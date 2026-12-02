@@ -46,7 +46,7 @@
     "typescript": "^5",
     "vite": "^8.3.8",
     "yaml": "^2.9.1",
-    "@nimiplatform/app-tools": "0.16.0-rc.26",
+    "@nimiplatform/app-tools": "0.16.0-rc.36",
     "@nimiplatform/nimi-coding": "0.7.1"
   },
   "lint-staged": {
@@ -57,8 +57,8 @@
   "dependencies": {
     "react": "19.2.9",
     "react-dom": "19.2.9",
-    "@nimiplatform/sdk": "0.24.0-rc.15",
-    "@nimiplatform/kit": "0.24.0-rc.26"
+    "@nimiplatform/sdk": "0.24.0-rc.19",
+    "@nimiplatform/kit": "0.24.0-rc.31"
   },
   "version": "0.12.26",
   "type": "module",
