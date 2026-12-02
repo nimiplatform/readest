@@ -56,9 +56,9 @@ vi.mock('@/services/tts/WebSpeechClient', () => ({
     Object.assign(this, makeMockClient('web-speech', false));
   }),
 }));
-vi.mock('@/services/tts/EdgeTTSClient', () => ({
+vi.mock('@/services/tts/BufferedTTSClient', () => ({
   DEFAULT_SENTENCE_GAP_SEC: 0.15,
-  EdgeTTSClient: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
+  BufferedTTSClient: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
     Object.assign(this, makeMockClient('edge-tts', true));
   }),
 }));
@@ -263,7 +263,7 @@ describe('narration selection', () => {
 
     expect(controller.narrationAvailable).toBe(true);
     expect(controller.narrationActive).toBe(false);
-    expect(controller.ttsClient).toBe(controller.ttsEdgeClient);
+    expect(controller.ttsClient).toBe(controller.ttsNimiClient);
   });
 
   test('a book without overlays is unaffected and keeps the preferred client', async () => {
@@ -272,7 +272,7 @@ describe('narration selection', () => {
 
     expect(controller.narrationAvailable).toBe(false);
     expect(controller.narrationActive).toBe(false);
-    expect(controller.ttsClient).toBe(controller.ttsEdgeClient);
+    expect(controller.ttsClient).toBe(controller.ttsNimiClient);
   });
 
   test('a format that cannot read its own container offers no narration', async () => {
@@ -280,7 +280,7 @@ describe('narration selection', () => {
     await controller.init();
 
     expect(controller.narrationAvailable).toBe(false);
-    expect(controller.ttsClient).toBe(controller.ttsEdgeClient);
+    expect(controller.ttsClient).toBe(controller.ttsNimiClient);
   });
 
   test('a paired audiobook is offered as narration without EPUB media overlays', async () => {

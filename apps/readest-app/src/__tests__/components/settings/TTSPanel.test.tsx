@@ -158,7 +158,7 @@ describe('TTSPanel sign-in round trip from the voice library', () => {
       expect(screen.queryByLabelText('Language'), 'reopens on the voice library').not.toBeNull(),
     );
   const expectPanel = async () => {
-    expect(await screen.findByText('Custom TTS Services')).toBeTruthy();
+    expect(await screen.findByText('Audio Cache')).toBeTruthy();
     expect(screen.queryByLabelText('Language'), 'opens on the TTS panel').toBeNull();
   };
 
@@ -279,14 +279,6 @@ describe('TTSPanel inline reading annotations', () => {
   });
 });
 
-const encode = (part: object) => Buffer.from(JSON.stringify(part)).toString('base64url');
-const sessionToken = (claims: object) => `${encode({ alg: 'none' })}.${encode(claims)}.sig`;
-
-const getCustomServicesRow = () =>
-  screen.getByText('Custom TTS Services').closest('button') as HTMLButtonElement;
-
-// Custom TTS services are premium: free and signed-out readers see the row
-// with a Premium badge that routes to the upgrade page or sign-in.
 describe('TTSPanel audio cache', () => {
   afterEach(cleanup);
 
@@ -297,40 +289,14 @@ describe('TTSPanel audio cache', () => {
   });
 });
 
-describe('TTSPanel custom TTS services premium gate', () => {
-  beforeEach(() => {
-    state.token = null;
-    state.user = null;
-    state.push.mockReset();
-  });
-
+describe('TTSPanel speech settings', () => {
   afterEach(cleanup);
-
-  it('sends a signed-out reader to sign in', () => {
-    render(<TTSPanel bookKey='book-1' onRegisterReset={vi.fn()} />);
-    expect(getCustomServicesRow().textContent).toContain('Premium');
-    fireEvent.click(getCustomServicesRow());
-    expect(state.push).toHaveBeenCalledWith(expect.stringMatching(/^\/auth\?redirect=/));
-  });
-
-  it('sends a free user to the plans page', () => {
-    state.token = sessionToken({ plan: 'free' });
-    state.user = { id: 'u' };
-    render(<TTSPanel bookKey='book-1' onRegisterReset={vi.fn()} />);
-    fireEvent.click(getCustomServicesRow());
-    expect(state.push).toHaveBeenCalledWith(expect.stringMatching(/^\/user\?redirect=/));
-    expect(screen.queryByText('Add TTS Service')).toBeNull();
-  });
-
-  it('opens the services page for Full Customization', () => {
-    state.token = sessionToken({ plan: 'free', customization_purchased: true });
-    state.user = { id: 'u' };
-    render(<TTSPanel bookKey='book-1' onRegisterReset={vi.fn()} />);
-    expect(getCustomServicesRow().textContent).not.toContain('Premium');
-    fireEvent.click(getCustomServicesRow());
-    expect(state.push).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText('Add TTS Service'));
-    expect(screen.getByLabelText('Base URL')).toBeTruthy();
+  it('offers the voice library without requesting provider credentials', async () => {
+    render(<TTSPanel bookKey='' onRegisterReset={vi.fn()} />);
+    expect(screen.queryByText('Custom TTS Services')).toBeNull();
+    fireEvent.click(await screen.findByText('Voice Library'));
+    expect(screen.getByLabelText('Language')).toBeTruthy();
+    expect(screen.queryByLabelText('Base URL')).toBeNull();
   });
 });
 

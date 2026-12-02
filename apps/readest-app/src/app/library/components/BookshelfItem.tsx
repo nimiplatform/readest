@@ -23,6 +23,7 @@ import {
   LIBRARY_TOUCH_LONG_PRESS_MOVE_THRESHOLD,
   type BookContextMenuItemId,
 } from '@/app/library/utils/libraryUtils';
+import { hasLocalSend } from '@/services/localsend/platform';
 import { isTauriAppPlatform } from '@/services/environment';
 import { isLocalSendEnabled } from '@/services/localsend/devicePrefs';
 import BookItem from './BookItem';
@@ -298,7 +299,7 @@ const BookshelfItem: React.FC<BookshelfItemProps> = ({
       },
     };
     return getBookContextMenuItemIds(book, {
-      localSend: isTauriAppPlatform() && isLocalSendEnabled(),
+      localSend: hasLocalSend() && isLocalSendEnabled(),
       absOffline: isTauriAppPlatform(),
     }).map((id) => itemOptions[id]);
   };

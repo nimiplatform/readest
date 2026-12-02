@@ -65,8 +65,22 @@ beforeEach(() => {
 });
 
 describe('WebSourcesDialog', () => {
+  it('adds the book downloaded in the desktop browser to the active library', async () => {
+    const file = new File(['正文'], '诗集.txt');
+    const onDownload = vi.fn().mockResolvedValue(undefined);
+    const onClose = vi.fn();
+    openMock.mockResolvedValue({ file });
+    render(<WebSourcesDialog isOpen onDownload={onDownload} onClose={onClose} onClip={vi.fn()} />);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Web URL' }), {
+      target: { value: 'https://example.org/' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Browse' }));
+    await waitFor(() => expect(onDownload).toHaveBeenCalledWith(file));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('rejects an invalid URL before opening a browser', async () => {
-    render(<WebSourcesDialog isOpen onClose={vi.fn()} onClip={vi.fn()} />);
+    render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={vi.fn()} onClip={vi.fn()} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Web URL' }), {
       target: { value: 'javascript:alert(1)' },
     });
@@ -89,7 +103,7 @@ describe('WebSourcesDialog', () => {
     openMock.mockResolvedValue({
       page: { url: 'https://example.com', html: '<article>Chapter</article>' },
     });
-    render(<WebSourcesDialog isOpen onClose={vi.fn()} onClip={onClip} />);
+    render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={vi.fn()} onClip={onClip} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Web URL' }), {
       target: { value: 'https://example.com' },
     });
@@ -112,7 +126,7 @@ describe('WebSourcesDialog', () => {
     openMock.mockResolvedValue({ page });
     const onClip = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
-    render(<WebSourcesDialog isOpen onClose={onClose} onClip={onClip} />);
+    render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={onClose} onClip={onClip} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Web URL' }), {
       target: { value: 'example.com/members' },
     });
@@ -126,7 +140,7 @@ describe('WebSourcesDialog', () => {
   it('keeps the form open on browser cancellation without importing', async () => {
     const onClip = vi.fn();
     const onClose = vi.fn();
-    render(<WebSourcesDialog isOpen onClose={onClose} onClip={onClip} />);
+    render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={onClose} onClip={onClip} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Web URL' }), {
       target: { value: 'https://example.com' },
     });
@@ -140,7 +154,7 @@ describe('WebSourcesDialog', () => {
     openMock.mockResolvedValue({ page: { url: 'https://example.com', html: '<p>Preview</p>' } });
     const onClip = vi.fn().mockRejectedValue(new Error('Sign in to read this chapter'));
     const onClose = vi.fn();
-    render(<WebSourcesDialog isOpen onClose={onClose} onClip={onClip} />);
+    render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={onClose} onClip={onClip} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Web URL' }), {
       target: { value: 'https://example.com' },
     });
@@ -154,7 +168,7 @@ describe('WebSourcesDialog', () => {
   });
 
   it('adds a source and persists it through the settings store', async () => {
-    render(<WebSourcesDialog isOpen onClose={() => {}} onClip={vi.fn()} />);
+    render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={() => {}} onClip={vi.fn()} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Web URL' }), {
       target: { value: 'calibre.example.com' },
     });
@@ -166,7 +180,7 @@ describe('WebSourcesDialog', () => {
   });
 
   it('shows an error for an invalid url and does not save', async () => {
-    render(<WebSourcesDialog isOpen onClose={() => {}} onClip={vi.fn()} />);
+    render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={() => {}} onClip={vi.fn()} />);
     fireEvent.change(screen.getByRole('textbox', { name: 'Web URL' }), {
       target: { value: 'ftp://nope' },
     });
@@ -181,7 +195,7 @@ describe('WebSourcesDialog', () => {
     };
     openMock.mockResolvedValue({ openBookHash: 'h1' });
     const onClose = vi.fn();
-    render(<WebSourcesDialog isOpen onClose={onClose} onClip={vi.fn()} />);
+    render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={onClose} onClip={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Calibre/ }));
     await waitFor(() =>
       expect(openMock).toHaveBeenCalledWith('https://calibre.example.com/', expect.anything()),
@@ -194,7 +208,7 @@ describe('WebSourcesDialog', () => {
     settingsState.settings = {
       webSources: [{ id: '1', name: 'Calibre', url: 'https://calibre.example.com/' }],
     };
-    render(<WebSourcesDialog isOpen onClose={() => {}} onClip={vi.fn()} />);
+    render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={() => {}} onClip={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(saveSettingsMock).toHaveBeenCalled());
     expect(settingsState.settings.webSources).toEqual([]);

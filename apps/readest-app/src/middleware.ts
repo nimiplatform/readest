@@ -17,6 +17,10 @@ const corsOptions = {
 export function middleware(request: NextRequest) {
   const isApi = request.nextUrl.pathname.startsWith('/api/');
 
+  // Nimi ships static pages; upstream business services use their own origin.
+  if (isApi && process.env['NEXT_PUBLIC_NIMI_CARRIER'])
+    return new NextResponse(null, { status: 404 });
+
   if (isApi) {
     const origin = request.headers.get('origin') ?? '';
     const isAllowedOrigin = allowedOrigins.includes(origin);

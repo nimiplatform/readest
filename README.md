@@ -305,3 +305,36 @@ We would also like to thank the [Web Chinese Fonts Plan](https://chinese-font.ne
 [link-readalong]: https://github.com/readest/readest/blob/main/apps/readest-app/docs/read-along-narration.md
 [link-storyteller]: https://storyteller-platform.dev/
 [link-reddit]: https://reddit.com/r/readest/
+
+## Nimi edition
+
+This fork tracks [Readest](https://github.com/readest/readest) at upstream revision
+`34496862c250b29085e5106d0d741c33d1416244` (app version 0.12.26). The Nimi
+desktop targets are macOS arm64 and Windows x64. The hosted edition retains
+Readest's browser library. See [the Nimi introduction](NIMI_APP.md) for the
+current scope and [the upstream license](LICENSE) for redistribution terms.
+
+Both Nimi packages use static pages. The Notion export and Hardcover integrations
+currently require Readest server routes that are absent on the Nimi origin.
+Shared-link cover previews use the same server. Readest Cloud sync and hosted
+catalog proxies require the Readest service to allow the App origin. Google
+Drive and OneDrive also require registered OAuth origins or callback URLs.
+The desktop reader can import files and read a selected folder in place. OS
+file associations, moving the library root, and writing to an Obsidian vault
+still require the upstream native host.
+
+### Dependency and release state
+
+The workspace declares registry dependencies. The exact pre-release Nimi
+packages used for local acceptance are not all available from public npm.
+Consequently the tracked lockfile is the upstream baseline and cannot yet be
+used for a frozen installation of this fork. Once the declared versions are
+published, regenerate it with `pnpm install`, then verify a clean
+`pnpm install --frozen-lockfile` and `pnpm exec nimi-app check --production`.
+
+In the acceptance checkout, the complete tarballs live in
+`.nimi/local/packages/`. The matched local `pnpm-workspace.yaml` and
+`pnpm-lock.yaml` were saved under `.nimi/local/registry-preflight/` with the
+prefix `verified-local-`. Restoring those two files under their original names
+enables the local development build. They are specific to the accepted package
+combination. Keep development overrides out of a public release.

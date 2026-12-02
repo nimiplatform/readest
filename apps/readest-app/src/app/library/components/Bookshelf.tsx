@@ -1,3 +1,4 @@
+import { supportsReaderWindows } from '@/utils/window';
 import LibraryEmptyState from './LibraryEmptyState';
 import LibraryImportButton from './LibraryImportButton';
 import clsx from 'clsx';
@@ -72,6 +73,7 @@ import { getLocalBookFilename } from '@/utils/book';
 import { MIMETYPES, EXTS } from '@/libs/document';
 import { makeSafeFilename } from '@/utils/misc';
 import { md5Fingerprint } from '@/utils/md5';
+import { hasLocalSend } from '@/services/localsend/platform';
 import { isTauriAppPlatform } from '@/services/environment';
 import { isLocalSendEnabled } from '@/services/localsend/devicePrefs';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
@@ -526,7 +528,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
       });
     }
     if (readerIds.length === 0) return;
-    if (appService?.hasWindow && settings.openBookInNewWindow) {
+    if (appService && supportsReaderWindows(appService) && settings.openBookInNewWindow) {
       showReaderWindow(appService, readerIds);
     } else {
       setTimeout(() => setLoading(true), 200);
@@ -1348,7 +1350,7 @@ const Bookshelf: React.FC<BookshelfProps> = ({
             !!appService &&
             (appService.isIOSApp || appService.isAndroidApp || appService.isMacOSApp)
           }
-          sendNearbyEnabled={isTauriAppPlatform() && isLocalSendEnabled()}
+          sendNearbyEnabled={hasLocalSend() && isLocalSendEnabled()}
           onSendNearby={sendSelectedNearby}
           canDownload={downloadableBooks.length + absOfflineBooks.length > 0}
           onOpen={openSelectedBooks}

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useAppRouter } from '@/hooks/useAppRouter';
 import { useTranslation } from '@/hooks/useTranslation';
-import { getEnabledCustomTTSServices } from '@/store/customTTSStore';
 import type { TTSVoice, TTSVoicesGroup } from '@/services/tts/types';
 import {
   playVoicePreview,
@@ -65,7 +64,6 @@ export const useVoicePreview = (
           controller.signal,
           {
             onStart: () => !controller.signal.aborted && setActive({ key, status: 'playing' }),
-            customServices: getEnabledCustomTTSServices,
           },
         );
       } catch (error) {

@@ -1,4 +1,8 @@
+@import '@nimiplatform/kit/ui/styles.css';
+@import '@nimiplatform/kit/ui/themes/light.css';
+@import '@nimiplatform/kit/ui/themes/nimi-accent.css';
 @import 'tailwindcss' source('../');
+@source '../../node_modules/@nimiplatform/kit/dist/**/*.{js,mjs}';
 @plugin '@tailwindcss/typography';
 @plugin 'daisyui' {
   themes:
@@ -1864,4 +1868,11 @@
 /* The native turn sheet covers the turning cell, so its webview does not repaint while it plays. */
 [data-native-turn-frozen] foliate-view {
   visibility: hidden;
+}
+
+/* A model picker opens above Readest Settings (110), on the app's modal
+   layer (120). Menus in that picker stay above it and below app lock (200). */
+html[data-nimi-carrier] {
+  --nimi-z-dialog: 120;
+  --nimi-z-popover: 121;
 }

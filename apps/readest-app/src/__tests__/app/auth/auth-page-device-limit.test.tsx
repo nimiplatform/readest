@@ -195,7 +195,7 @@ describe('AuthPage over the Free plan device limit', () => {
     expect(mocks.login).toHaveBeenCalledWith('free-token', {});
     // The app never published the held session, so nothing else stored it,
     // and an offline restart would find no refresh token and sign out.
-    expect(localStorage.getItem('refresh_token')).toBe('free-refresh');
+    expect(localStorage.getItem('refresh_token')).toBeNull();
   });
 
   it('signs this device out again on Cancel', async () => {
@@ -298,7 +298,7 @@ describe('AuthPage over the Free plan device limit', () => {
 
     await waitFor(() => expect(mocks.login).toHaveBeenCalled());
     expect(mocks.login).toHaveBeenCalledWith('refreshed-token', {});
-    expect(localStorage.getItem('refresh_token')).toBe('refreshed-refresh');
+    expect(localStorage.getItem('refresh_token')).toBeNull();
   });
 
   // Another tab can sign in a second account while the list shows.

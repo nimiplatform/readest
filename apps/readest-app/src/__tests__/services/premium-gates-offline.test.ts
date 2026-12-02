@@ -1,7 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TTSClient, TTSMessageEvent } from '@/services/tts/TTSClient';
-import type { FoliateView } from '@/types/view';
 
 // #7827: after an hour offline the SDK's access token has expired and its
 // refresh can't reach the server, so getSession() reports no session. The app
@@ -10,9 +9,10 @@ import type { FoliateView } from '@/types/view';
 // and Custom TTS saw a free user instead. Real access gates; only the SDK,
 // the LLM call and the other TTS engines are fake.
 
-const mocks = vi.hoisted(() => ({ lookupInContext: vi.fn() }));
+const mocks = vi.hoisted(() => ({ lookupInContext: vi.fn(), readCachedReadestSession: vi.fn() }));
 
 vi.mock('@/utils/supabase', () => ({
+  readCachedReadestSession: mocks.readCachedReadestSession,
   supabase: {
     auth: {
       getSession: async () => ({ data: { session: null }, error: new Error('Failed to fetch') }),
@@ -73,13 +73,12 @@ vi.mock('foliate-js/overlayer.js', () => ({ Overlayer: { highlight: 'highlightFn
 
 import { contextProvider } from '@/services/dictionaries/providers/contextProvider';
 import { canAskAIForHint } from '@/services/vocabulary/hintSources';
-import { TTSController } from '@/services/tts/TTSController';
 import { useCustomTranslatorStore } from '@/store/customTranslatorStore';
 import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
 
 const base64url = (value: object) =>
   btoa(JSON.stringify(value)).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_');
-// What AuthContext keeps in localStorage: the last access token, long expired.
+// The persisted SDK session's access token may already have expired.
 const storedToken = (plan: string) =>
   `${base64url({ alg: 'HS256', typ: 'JWT' })}.${base64url({
     plan,
@@ -94,27 +93,13 @@ const lookupBank = () =>
     selection: { before: 'along the', after: 'until dusk.', bookTitle: 'River', targetLang: 'fr' },
   });
 
-const customTTSReady = () => {
-  const view = {
-    renderer: { primaryIndex: 0, getContents: vi.fn().mockReturnValue([]) },
-    book: { sections: [] },
-    language: { isCJK: false },
-    tts: null,
-  } as unknown as FoliateView;
-  const controller = new TTSController(null, view, true);
-  controller.setCustomTTSServices(() => [
-    {
-      id: 'kokoro',
-      name: 'Kokoro',
-      baseUrl: 'http://192.168.1.70:8880/v1',
-      model: 'tts-1',
-      voices: 'af_heart',
-      addedAt: 1,
-      updatedAt: 1,
-    },
-  ]);
-  return controller.ttsCustomClient.init();
-};
+function admitReader(plan: 'free' | 'pro') {
+  localStorage.setItem('user', JSON.stringify({ id: 'reader' }));
+  mocks.readCachedReadestSession.mockReturnValue({
+    userId: 'reader',
+    accessToken: storedToken(plan),
+  });
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -140,32 +125,25 @@ beforeEach(() => {
 
 describe('premium gates of user-configured endpoints while the session cannot refresh', () => {
   it('keeps the Context Dictionary for the signed-in premium account', async () => {
-    localStorage.setItem('token', storedToken('pro'));
+    admitReader('pro');
     await lookupBank();
     expect(mocks.lookupInContext).toHaveBeenCalled();
   });
 
   it('keeps vocabulary AI hints for the signed-in premium account', async () => {
-    localStorage.setItem('token', storedToken('pro'));
+    admitReader('pro');
     expect(await canAskAIForHint()).toBe(true);
   });
 
-  it('keeps Custom TTS for the signed-in premium account', async () => {
-    localStorage.setItem('token', storedToken('pro'));
-    expect(await customTTSReady()).toBe(true);
-  });
-
   it('keeps them closed for a free account', async () => {
-    localStorage.setItem('token', storedToken('free'));
+    admitReader('free');
     expect(await lookupBank()).toEqual({ ok: false, reason: 'unsupported' });
     expect(mocks.lookupInContext).not.toHaveBeenCalled();
     expect(await canAskAIForHint()).toBe(false);
-    expect(await customTTSReady()).toBe(false);
   });
 
   it('keeps them closed once signed out', async () => {
     expect(await lookupBank()).toEqual({ ok: false, reason: 'unsupported' });
     expect(await canAskAIForHint()).toBe(false);
-    expect(await customTTSReady()).toBe(false);
   });
 });

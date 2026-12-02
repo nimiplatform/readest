@@ -26,13 +26,19 @@ interface WebSourcesDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onClip: (page: WebBrowserPage) => Promise<void>;
+  onDownload: (file: File) => Promise<void>;
 }
 
 /**
  * Browse a URL or saved site, sign in, then clip the displayed page.
  * Downloads are imported by `useWebBrowserDownloads`. Tauri-only.
  */
-const WebSourcesDialog: React.FC<WebSourcesDialogProps> = ({ isOpen, onClose, onClip }) => {
+const WebSourcesDialog: React.FC<WebSourcesDialogProps> = ({
+  isOpen,
+  onClose,
+  onClip,
+  onDownload,
+}) => {
   const _ = useTranslation();
   const router = useRouter();
   const { envConfig, appService } = useEnv();
@@ -83,7 +89,10 @@ const WebSourcesDialog: React.FC<WebSourcesDialogProps> = ({ isOpen, onClose, on
         normalized,
         getWebBrowserOptions(_, !!appService?.isEink),
       );
-      if (result.page) {
+      if (result.file) {
+        await onDownload(result.file);
+        onClose();
+      } else if (result.page) {
         await onClip(result.page);
         onClose();
       } else if (result.openBookHash) {

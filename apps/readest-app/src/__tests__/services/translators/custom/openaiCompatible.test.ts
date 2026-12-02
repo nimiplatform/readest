@@ -7,9 +7,15 @@ vi.mock('ai', async (importOriginal) => {
   const actual = await importOriginal<typeof import('ai')>();
   return { ...actual, generateText: generateTextMock };
 });
-vi.mock('@/services/ai/utils/httpFetch', () => ({ getAIFetch: () => vi.fn() }));
+const session = vi.hoisted(() => ({ current: new AbortController() }));
+vi.mock('@/services/nimi/session', () => ({
+  getReadestNimiScope: () => ({ signal: session.current.signal }),
+}));
+vi.mock('@/services/ai/providers', () => ({
+  getReadingModel: async (abortSignal: AbortSignal) => ({ model: 'reading-test', abortSignal }),
+}));
 
-import { createOpenAICompatibleTranslator } from '@/services/translators/custom/openaiCompatible';
+import { createNimiTranslator } from '@/services/translators/custom/nimi';
 import { renderPrompt, DEFAULT_TRANSLATION_PROMPT } from '@/services/translators/custom/prompts';
 import { ErrorCodes } from '@/services/translators/types';
 import type { CustomTranslator } from '@/types/translation';
@@ -50,14 +56,15 @@ describe('renderPrompt', () => {
   });
 });
 
-describe('createOpenAICompatibleTranslator', () => {
+describe('createNimiTranslator', () => {
   beforeEach(() => {
     generateTextMock.mockReset();
+    session.current = new AbortController();
   });
 
   it('translates a single text with the rendered default prompt', async () => {
     generateTextMock.mockResolvedValue({ text: 'Bonjour' });
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     const out = await t.translate(['Hello'], 'en', 'fr', null, false, undefined, {
       bookTitle: 'Book',
     });
@@ -77,7 +84,7 @@ describe('createOpenAICompatibleTranslator', () => {
 
   it('coalesces concurrent calls into one numbered batch and splits the reply', async () => {
     generateTextMock.mockResolvedValue({ text: numbered(['Un', 'Deux', 'Trois']) });
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     const results = await Promise.all([
       t.translate(['One'], 'en', 'fr'),
       t.translate(['Two', 'Three'], 'en', 'fr'),
@@ -98,11 +105,10 @@ describe('createOpenAICompatibleTranslator', () => {
       const count = prompt.match(/^\[\d+\]$/gm)?.length ?? 1;
       return { text: numbered(Array.from({ length: count }, (_, i) => `T${i + 1}`)) };
     });
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     const texts = Array.from({ length: 16 }, (_, i) => `P${i + 1}`);
     const pending = Promise.all(texts.map((text) => t.translate([text], 'en', 'fr')));
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(generateTextMock).toHaveBeenCalledTimes(4);
+    await vi.waitFor(() => expect(generateTextMock).toHaveBeenCalledTimes(4));
     expect(generateTextMock.mock.calls.map(([args]) => (args as GenerateArgs).prompt)).toEqual([
       numbered(['P1', 'P2', 'P3', 'P4']),
       numbered(['P5', 'P6', 'P7', 'P8']),
@@ -118,7 +124,7 @@ describe('createOpenAICompatibleTranslator', () => {
       .mockResolvedValueOnce({ text: 'Un et deux' })
       .mockResolvedValueOnce({ text: 'Un' })
       .mockResolvedValueOnce({ text: 'Deux' });
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     const out = await t.translate(['One', 'Two'], 'en', 'fr');
     expect(out).toEqual(['Un', 'Deux']);
     expect(generateTextMock).toHaveBeenCalledTimes(3);
@@ -128,7 +134,7 @@ describe('createOpenAICompatibleTranslator', () => {
   // translation; rejecting that re-sent every paragraph on its own.
   it('splits a reply whose markers share a line with the translation', async () => {
     generateTextMock.mockResolvedValue({ text: '[1]Un\n\n[2] Deux' });
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     const out = await t.translate(['One', 'Two'], 'en', 'fr');
     expect(out).toEqual(['Un', 'Deux']);
     expect(generateTextMock).toHaveBeenCalledTimes(1);
@@ -136,33 +142,33 @@ describe('createOpenAICompatibleTranslator', () => {
 
   it('strips reasoning blocks from the reply', async () => {
     generateTextMock.mockResolvedValue({ text: '<think>hmm</think>\nBonjour' });
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     expect(await t.translate(['Hello'], 'en', 'fr')).toEqual(['Bonjour']);
   });
 
   it('keeps a literal </think> that is not a leading reasoning block', async () => {
     generateTextMock.mockResolvedValue({ text: 'Il a écrit </think> au mur' });
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     expect(await t.translate(['He wrote </think> on the wall'], 'en', 'fr')).toEqual([
       'Il a écrit </think> au mur',
     ]);
   });
 
   it('passes empty strings through without calling the model', async () => {
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     expect(await t.translate(['', '  '], 'en', 'fr')).toEqual(['', '  ']);
     expect(generateTextMock).not.toHaveBeenCalled();
   });
 
   it('maps 401 responses to UNAUTHORIZED', async () => {
     generateTextMock.mockRejectedValue(Object.assign(new Error('bad key'), { statusCode: 401 }));
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     await expect(t.translate(['Hello'], 'en', 'fr')).rejects.toThrow(ErrorCodes.UNAUTHORIZED);
   });
 
   it('rejects an aborted caller without failing the rest of the batch', async () => {
     generateTextMock.mockResolvedValue({ text: 'Deux' });
-    const t = createOpenAICompatibleTranslator(config);
+    const t = createNimiTranslator(config);
     const controller = new AbortController();
     const aborted = t.translate(['One'], 'en', 'fr', null, false, controller.signal);
     const kept = t.translate(['Two'], 'en', 'fr');
@@ -175,6 +181,15 @@ describe('createOpenAICompatibleTranslator', () => {
   // tauriFetch cancels its request from the signal's abort listener and never
   // handles that call's rejection, so a timeout firing after the reply
   // arrived raised "The resource id … is invalid" for every finished request.
+  it('does not dispatch a queued paragraph after its Nimi session ended', async () => {
+    const translator = createNimiTranslator(config);
+    const queued = translator.translate(['春天'], 'zh', 'en');
+    session.current.abort();
+    await expect(queued).rejects.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(generateTextMock).not.toHaveBeenCalled();
+  });
+
   it('stops the request timeout once the reply arrives', async () => {
     vi.useFakeTimers();
     // Fake timers do not drive the native AbortSignal.timeout; model it on them.
@@ -185,7 +200,7 @@ describe('createOpenAICompatibleTranslator', () => {
     });
     try {
       generateTextMock.mockResolvedValue({ text: 'Bonjour' });
-      const t = createOpenAICompatibleTranslator(config);
+      const t = createNimiTranslator(config);
       const pending = t.translate(['Hello'], 'en', 'fr');
       await vi.advanceTimersByTimeAsync(100);
       await pending;
@@ -199,8 +214,8 @@ describe('createOpenAICompatibleTranslator', () => {
   });
 
   it('uses a cache key that changes with the model and the prompt', () => {
-    const t = createOpenAICompatibleTranslator(config);
-    const other = createOpenAICompatibleTranslator({ ...config, model: 'other' });
+    const t = createNimiTranslator(config);
+    const other = createNimiTranslator({ ...config, model: 'other' });
     const k1 = t.getCacheKey!('en', 'fr', {});
     expect(k1.startsWith('custom:abc#')).toBe(true);
     expect(other.getCacheKey!('en', 'fr', {})).not.toBe(k1);

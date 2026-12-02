@@ -25,13 +25,13 @@ vi.mock('@/services/localsend/sounds', () => ({ playTransferDoneCue: vi.fn() }))
 vi.mock('@/services/ingestService', () => ({ ingestFile: vi.fn() }));
 vi.mock('@/services/localsend/bookFile', () => ({ resolveBookSendFile: vi.fn() }));
 vi.mock('@tauri-apps/plugin-haptics', () => ({ impactFeedback: vi.fn(async () => {}) }));
-vi.mock('@tauri-apps/api/event', () => ({
-  listen: vi.fn(async (name: string, handler: (event: { payload: unknown }) => void) => {
-    h.handlers.set(name, handler);
-    return () => {};
-  }),
-}));
 vi.mock('@/services/localsend/service', () => ({
+  listenLocalSend: async (name: string, handler: (event: { payload: unknown }) => void) => {
+    h.handlers.set(name, handler);
+    return () => {
+      if (h.handlers.get(name) === handler) h.handlers.delete(name);
+    };
+  },
   startLocalSend: vi.fn(async () => ({ running: true, alias: 'Test' })),
   stopLocalSend: vi.fn(async () => {}),
   setLocalSendDiscoverable: vi.fn(async () => {}),

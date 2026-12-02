@@ -2,8 +2,8 @@
 //! that translates protocol events into `localsend:*` webview events. The
 //! receive/send flows mirror the upstream LocalSend CLI (Apache-2.0).
 
-use crate::localsend::events::*;
-use crate::localsend::identity::Identity;
+use super::events::*;
+use super::identity::Identity;
 use localsend::discovery::{
     DeviceChannel, DiscoveredDevice, DiscoveryConfig, DiscoveryEvent, DiscoveryHandle, HttpChannel,
     StatefulDevice, DEFAULT_DISCOVERY_TIMEOUT,
@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, SystemTime};
-use tauri::{AppHandle, Emitter, Manager, Runtime};
+use super::host::LocalSendHost;
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -97,15 +97,12 @@ pub struct RunningService {
     pub multicast_error: Option<String>,
 }
 
-pub async fn start<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn start<H: LocalSendHost>(
+    app: H,
     alias: String,
     device_model: String,
 ) -> Result<RunningService, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
+    let dir = app.data_dir()?
         .join("localsend");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let identity = Arc::new(
@@ -181,7 +178,7 @@ pub async fn start<R: Runtime>(
     {
         // Announce this device; peers answer with an HTTP register request.
         let discovery = discovery.clone();
-        tauri::async_runtime::spawn(async move { discovery.announce().await });
+        tokio::spawn(async move { discovery.announce().await });
     }
 
     let service = RunningService {
@@ -213,8 +210,8 @@ pub async fn stop(service: &mut RunningService) {
     let _ = tokio::time::timeout(timeout, service.discovery.wait_stopped()).await;
 }
 
-fn spawn_event_pump<R: Runtime>(
-    app: AppHandle<R>,
+fn spawn_event_pump<H: LocalSendHost>(
+    app: H,
     service: &RunningService,
     mut server_rx: mpsc::Receiver<ServerEventV2>,
     mut discovery_rx: mpsc::Receiver<DiscoveryEvent>,
@@ -225,7 +222,7 @@ fn spawn_event_pump<R: Runtime>(
     let send_cancel = service.send_cancel.clone();
     let departed = service.departed.clone();
     let self_fingerprint = service.identity.fingerprint.clone();
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         loop {
             tokio::select! {
                 event = server_rx.recv() => match event {
@@ -254,7 +251,7 @@ fn spawn_event_pump<R: Runtime>(
                         departed.lock().unwrap().remove(&info.fingerprint);
                         let discovery = discovery.clone();
                         let self_fingerprint = self_fingerprint.clone();
-                        tauri::async_runtime::spawn(async move {
+                        tokio::spawn(async move {
                             register_peer(&discovery, &self_fingerprint, host, info).await;
                         });
                     }
@@ -364,7 +361,7 @@ pub async fn notify_peers(identity: &Identity, discovery: &DiscoveryHandle, port
     let sends = channels
         .iter()
         .map(|channel| client.register(channel.protocol, &channel.host, channel.port, dto.clone()));
-    futures::future::join_all(sends).await;
+    futures_util::future::join_all(sends).await;
 }
 
 /// A discovered peer is shown only while it keeps answering presence probes.
@@ -478,8 +475,8 @@ pub fn known_reprobe_channels(devices: &[StatefulDevice]) -> Vec<HttpChannel> {
         .collect()
 }
 
-fn emit_devices<R: Runtime>(
-    app: &AppHandle<R>,
+fn emit_devices<H: LocalSendHost>(
+    app: &H,
     discovery: &DiscoveryHandle,
     departed: &DepartedPeers,
 ) {
@@ -491,8 +488,8 @@ fn emit_devices<R: Runtime>(
     );
 }
 
-fn handle_server_event<R: Runtime>(
-    app: &AppHandle<R>,
+fn handle_server_event<H: LocalSendHost>(
+    app: &H,
     pending: &PendingMap,
     receiving: &ReceivingMap,
     send_cancel: &SendCancelSlot,
@@ -589,10 +586,10 @@ fn handle_server_event<R: Runtime>(
             // down and report the server stopped, so the foreground lifecycle
             // starts a fresh one instead of re-announcing a dead listener.
             log::warn!("LocalSend HTTP listener failed: {error}");
-            if let Some(state) = app.try_state::<crate::localsend::LocalSendState>() {
+            if let Some(state) = app.state() {
                 let services = state.0.clone();
                 let app = app.clone();
-                tauri::async_runtime::spawn(async move {
+                tokio::spawn(async move {
                     if let Some(mut service) = services.lock().await.take() {
                         stop(&mut service).await;
                     }
@@ -610,9 +607,8 @@ fn handle_server_event<R: Runtime>(
     }
 }
 
-fn staging_dir<R: Runtime>(app: &AppHandle<R>) -> std::path::PathBuf {
-    app.path()
-        .app_data_dir()
+fn staging_dir<H: LocalSendHost>(app: &H) -> std::path::PathBuf {
+    app.data_dir()
         .map(|d| d.join("localsend").join("inbox"))
         .unwrap_or_else(|_| std::env::temp_dir().join("readest-localsend-inbox"))
 }
@@ -648,8 +644,8 @@ fn unique_path(dir: &std::path::Path, file_name: &str) -> std::io::Result<std::p
     unreachable!()
 }
 
-fn handle_file_upload<R: Runtime>(
-    app: &AppHandle<R>,
+fn handle_file_upload<H: LocalSendHost>(
+    app: &H,
     receiving: &ReceivingMap,
     session_id: String,
     file_id: String,
@@ -675,7 +671,7 @@ fn handle_file_upload<R: Runtime>(
     let (progress_tx, mut progress_rx) = mpsc::channel::<u64>(16);
     {
         let progress = progress.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             while let Some(written) = progress_rx.recv().await {
                 progress.store(written, Ordering::Relaxed);
             }
@@ -688,7 +684,7 @@ fn handle_file_upload<R: Runtime>(
         let receiving = receiving.clone();
         let path = reserved.clone().ok();
         let file_name = file.file_name.clone();
-        tauri::async_runtime::spawn(async move {
+        tokio::spawn(async move {
             let result = match result_rx.await {
                 Ok(result) => result,
                 Err(_) => Err("upload aborted".to_string()),
@@ -746,8 +742,8 @@ fn handle_file_upload<R: Runtime>(
     }
 }
 
-fn maybe_emit_receive_end<R: Runtime>(
-    app: &AppHandle<R>,
+fn maybe_emit_receive_end<H: LocalSendHost>(
+    app: &H,
     sessions: &mut HashMap<String, ReceiveSession>,
     session_id: &str,
 ) {
@@ -774,12 +770,12 @@ fn maybe_emit_receive_end<R: Runtime>(
 }
 
 /// Emits `localsend:receive-progress` every 250ms while the session exists.
-pub fn spawn_receive_progress_ticker<R: Runtime>(
-    app: AppHandle<R>,
+pub fn spawn_receive_progress_ticker<H: LocalSendHost>(
+    app: H,
     receiving: ReceivingMap,
     session_id: String,
 ) {
-    tauri::async_runtime::spawn(async move {
+    tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -811,8 +807,8 @@ pub fn spawn_receive_progress_ticker<R: Runtime>(
 /// accepted file, sequentially. Progress and the final outcome are emitted
 /// as `localsend:send-progress` / `localsend:send-end` events. Always clears
 /// the send slot before returning.
-pub async fn run_send<R: Runtime>(
-    app: AppHandle<R>,
+pub async fn run_send<H: LocalSendHost>(
+    app: H,
     identity: Arc<Identity>,
     port: u16,
     device: localsend::discovery::StatefulDevice,
@@ -1038,6 +1034,10 @@ pub async fn run_send<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
+    fn run<F: std::future::Future>(future: F) -> F::Output {
+        static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+        RUNTIME.get_or_init(|| tokio::runtime::Runtime::new().unwrap()).block_on(future)
+    }
     use super::*;
 
     /// No peer has said goodbye in these tests.
@@ -1163,7 +1163,7 @@ mod tests {
         // Port 0 keeps the test off the real LocalSend multicast group; the
         // handle works without multicast either way.
         let (_stop_tx, stop_rx) = oneshot::channel::<()>();
-        tauri::async_runtime::block_on(localsend::discovery::start(
+        run(localsend::discovery::start(
             DiscoveryConfig {
                 group: DEFAULT_MULTICAST_GROUP,
                 group_v6: None,
@@ -1200,7 +1200,7 @@ mod tests {
         let identity = Identity::load_or_generate(&dir, "Readest".into(), "macOS".into()).unwrap();
         let discovery = test_discovery(&identity);
 
-        tauri::async_runtime::block_on(register_peer(
+        run(register_peer(
             &discovery,
             &identity.fingerprint,
             "192.168.2.135".into(),
@@ -1223,7 +1223,7 @@ mod tests {
         let identity = Identity::load_or_generate(&dir, "Readest".into(), "macOS".into()).unwrap();
         let discovery = test_discovery(&identity);
 
-        tauri::async_runtime::block_on(async {
+        run(async {
             register_peer(
                 &discovery,
                 &identity.fingerprint,
@@ -1259,7 +1259,7 @@ mod tests {
         let discovery = test_discovery(&identity);
 
         let confirm = |host: &str| {
-            tauri::async_runtime::block_on(register_peer(
+            run(register_peer(
                 &discovery,
                 &identity.fingerprint,
                 host.into(),
@@ -1287,7 +1287,7 @@ mod tests {
 
     #[test]
     fn listener_is_alive_follows_the_bound_socket() {
-        tauri::async_runtime::block_on(async {
+        run(async {
             let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
                 .await
                 .unwrap();
@@ -1336,7 +1336,7 @@ mod tests {
         let discovery = test_discovery(&identity);
         let departed: DepartedPeers = Arc::new(StdMutex::new(HashMap::new()));
 
-        tauri::async_runtime::block_on(register_peer(
+        run(register_peer(
             &discovery,
             &identity.fingerprint,
             "192.168.2.99".into(),
@@ -1368,7 +1368,7 @@ mod tests {
         let identity = Identity::load_or_generate(&dir, "Readest".into(), "macOS".into()).unwrap();
         let discovery = test_discovery(&identity);
 
-        tauri::async_runtime::block_on(register_peer(
+        run(register_peer(
             &discovery,
             &identity.fingerprint,
             "192.168.2.120".into(),

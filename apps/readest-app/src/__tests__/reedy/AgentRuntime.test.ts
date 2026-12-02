@@ -21,7 +21,7 @@ vi.mock('ai', async (importOriginal) => {
   return {
     ...actual,
     streamText: streamTextMock,
-    stepCountIs: stepCountIsMock,
+    isStepCount: stepCountIsMock,
   };
 });
 
@@ -33,8 +33,7 @@ function fakeModel(): ChatModel {
     contextWindow: 32_000,
     reservedOutput: 1_000,
     supportsTools: true,
-    getLanguageModel: () =>
-      ({ __mock: 'lm' }) as unknown as ReturnType<ChatModel['getLanguageModel']>,
+    capture: async () => ({ model: 'test-model', abortSignal: new AbortController().signal }),
   };
 }
 

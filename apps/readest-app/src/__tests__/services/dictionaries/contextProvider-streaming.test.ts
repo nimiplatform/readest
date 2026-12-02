@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { fetchMock } = vi.hoisted(() => ({ fetchMock: vi.fn() }));
-vi.mock('@/services/ai/utils/httpFetch', () => ({ getAIFetch: () => fetchMock }));
+import { nimiTextStream } from '@/__tests__/fixtures/nimiTextStream';
+const { capture } = vi.hoisted(() => ({ capture: vi.fn() }));
+vi.mock('@/services/ai/providers', () => ({ getReadingModel: capture }));
 vi.mock('@/utils/access', () => ({
   getSignedInToken: () => 'token',
   isCustomTranslatorAllowed: () => true,
@@ -9,37 +10,25 @@ vi.mock('@/utils/access', () => ({
 
 import { __clearContextCacheForTests } from '@/services/dictionaries/contextDictionary';
 import { contextProvider } from '@/services/dictionaries/providers/contextProvider';
-import { loadSDK } from '@/services/translators/custom/openaiCompatible';
+import { loadSDK } from '@/services/translators/custom/nimi';
 import { useCustomTranslatorStore } from '@/store/customTranslatorStore';
 import { useCustomDictionaryStore } from '@/store/customDictionaryStore';
 
 // The next request answers with an SSE body the test writes chunk by chunk,
 // then closes with or without the final chunk that carries `finish_reason`.
 const serveStream = () => {
-  let controller!: ReadableStreamDefaultController<Uint8Array>;
-  const body = new ReadableStream<Uint8Array>({
-    start(c) {
-      controller = c;
-    },
-  });
-  fetchMock.mockImplementationOnce(async (_url: string, init: RequestInit) => {
-    // Like a real fetch, aborting the request errors the body.
-    init.signal?.addEventListener('abort', () => controller.error(init.signal!.reason));
-    return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
-  });
-  const send = (content: string, finishReason: string | null = null) => {
-    const data = JSON.stringify({
-      id: 'test',
-      created: 1,
-      model: 'local',
-      choices: [{ index: 0, delta: { content }, finish_reason: finishReason }],
-    });
-    controller.enqueue(new TextEncoder().encode(`data: ${data}\n\n`));
-  };
+  const stream = nimiTextStream();
+  capture.mockImplementationOnce(async (abortSignal: AbortSignal) => ({
+    model: stream.model,
+    abortSignal,
+  }));
   return {
-    send,
-    cut: () => controller.close(),
-    drop: () => controller.error(new TypeError('network error')),
+    send(text: string, finish?: string) {
+      stream.send(text);
+      if (finish) stream.finish();
+    },
+    cut: stream.cut,
+    drop: () => stream.fail('network error'),
   };
 };
 
@@ -57,7 +46,7 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
   beforeEach(async () => {
     await loadSDK();
     vi.useFakeTimers();
-    fetchMock.mockReset();
+    capture.mockReset();
     __clearContextCacheForTests();
     useCustomTranslatorStore.setState({
       loaded: true,
@@ -85,12 +74,13 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
     {
       ending: 'closes without a finish reason',
       end: (stream: ReturnType<typeof serveStream>) => stream.cut(),
-      reason: 'Response stream ended without a finish reason.',
+      reason:
+        'Host-injected local-app carrier returned an invalid text-turn missing terminal event projection.',
     },
     {
       ending: 'loses its connection',
       end: (stream: ReturnType<typeof serveStream>) => stream.drop(),
-      reason: 'Failed to process successful response',
+      reason: 'network error',
     },
     {
       ending: 'goes idle past the timeout',
@@ -114,7 +104,9 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
     expect(container.querySelector('h1')?.textContent).toBe('bank');
     expect(container.textContent).toContain('the land beside a river');
     expect(container.textContent).toContain('Here it is the river');
-    expect(container.lastElementChild?.textContent).toBe(`The answer is incomplete: ${reason}`);
+    expect(container.lastElementChild?.textContent).toContain(
+      `The answer is incomplete: ${reason}`,
+    );
     expect(container.textContent).not.toContain('Context Dictionary failed');
 
     const retry = serveStream();
@@ -123,7 +115,7 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
     retry.send('{"definition":"the land beside a river"}', 'stop');
     retry.cut();
     await again;
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(capture).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the Markdown a custom prompt streamed before the stream closed', async () => {
@@ -142,7 +134,7 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
     expect((await pending).ok).toBe(true);
     expect(container.querySelector('strong')?.textContent).toBe('Bank');
     expect(container.lastElementChild?.textContent).toBe(
-      'The answer is incomplete: Response stream ended without a finish reason.',
+      'The answer is incomplete: Host-injected local-app carrier returned an invalid text-turn missing terminal event projection.',
     );
   });
 
@@ -157,7 +149,7 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
 
     expect((await pending).ok).toBe(true);
     expect(container.textContent).toBe(
-      'Context Dictionary failed: Response stream ended without a finish reason.',
+      'Context Dictionary failed: Host-injected local-app carrier returned an invalid text-turn missing terminal event projection.',
     );
   });
 });

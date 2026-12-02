@@ -1,3 +1,4 @@
+import { openReedyStorage } from './db/openReedyStorage';
 import type { DatabaseService } from '@/types/database';
 import type { AppService } from '@/types/system';
 
@@ -206,23 +207,15 @@ export class ReedyMetrics implements ReedyMetricsWriter {
 }
 
 /**
- * One-shot helper for the AI panel's "Send Reedy feedback" button. Opens
- * reedy.db, exports the bundle, and closes — no need to keep a long-lived
- * ReedyBackend just for the export.
+ * One-shot helper for the AI panel's "Send Reedy feedback" button. Uses
+ * the active reader connection so an export also works while a book is open.
  */
 export async function exportReedyMetricsBundle(
   appService: AppService,
   opts?: { days?: number },
 ): Promise<string> {
-  const db = await appService.openDatabase('reedy', 'reedy.db', 'Data', {
-    experimental: ['index_method'],
-  });
-  try {
-    const writer = new ReedyMetrics(db, '0.0.0', 'export');
-    return await writer.exportBundle(opts);
-  } finally {
-    await db.close();
-  }
+  const { connection } = await openReedyStorage(appService);
+  return new ReedyMetrics(connection, '0.0.0', 'export').exportBundle(opts);
 }
 
 /**

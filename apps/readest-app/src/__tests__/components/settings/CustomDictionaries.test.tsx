@@ -481,14 +481,15 @@ describe('CustomDictionaries — context dictionary (#5544)', () => {
     webSearches: [],
   };
 
-  it('cannot be enabled until an OpenAI-compatible translator exists', () => {
+  it('can enable contextual explanations with the Nimi translator on a fresh profile', () => {
     seedSettings(contextSettings);
     const { container } = render(<CustomDictionaries onBack={() => {}} />);
-    expect(screen.getByText('Context Dictionary')).toBeTruthy();
-    expect(screen.queryByText('AI')).toBeNull();
-    expect(getToggles(container)[0]!.disabled).toBe(true);
-    expect(screen.getByText(/Add an OpenAI-compatible translator/)).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: 'AI Translator' })).toBeNull();
+    const toggle = getToggles(container)[0]!;
+    expect(toggle.disabled).toBe(false);
+    fireEvent.click(toggle);
+    expect(
+      useCustomDictionaryStore.getState().settings.providerEnabled[BUILTIN_PROVIDER_IDS.context],
+    ).toBe(true);
   });
 
   it('cannot be enabled without premium, and says so with a Premium badge', () => {
@@ -615,17 +616,11 @@ describe('CustomDictionaries — context dictionary (#5544)', () => {
     );
   });
 
-  it('lets the user pick which translator answers', async () => {
+  it('retains Nimi as the translation service when old custom services are saved', () => {
     useCustomTranslatorStore.setState({ translators: [llm('a'), llm('b')], loaded: true });
     seedSettings(contextSettings);
-    const { container } = render(<CustomDictionaries onBack={() => {}} />);
-    expect(getToggles(container)[0]!.disabled).toBe(false);
-
+    render(<CustomDictionaries onBack={() => {}} />);
     const select = screen.getByRole('combobox', { name: 'AI Translator' }) as HTMLSelectElement;
-    expect(select.value).toBe('a');
-    await act(async () => {
-      fireEvent.change(select, { target: { value: 'b' } });
-    });
-    expect(useCustomDictionaryStore.getState().settings.contextTranslatorId).toBe('b');
+    expect([...select.options].map((option) => option.text)).toEqual(['Nimi']);
   });
 });

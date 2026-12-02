@@ -1,9 +1,5 @@
 import { renderPrompt } from '@/services/translators/custom/prompts';
-import {
-  generateChatText,
-  loadSDK,
-  stripReasoning,
-} from '@/services/translators/custom/openaiCompatible';
+import { generateChatText, loadSDK, stripReasoning } from '@/services/translators/custom/nimi';
 import type { CustomTranslator } from '@/types/translation';
 import { stubTranslation as _ } from '@/utils/misc';
 import type { XRayPassage } from './bookText';
@@ -177,7 +173,7 @@ export const extractXRay = async (
   const reply = stripReasoning(
     await ask(translator, renderPrompt(XRAY_PROMPT, input), prompt, signal, maxOutputTokens),
   );
-  const [{ parsePartialJson }] = await loadSDK();
+  const { parsePartialJson } = await loadSDK();
   // A reply cut off at the output limit still keeps its complete items.
   const { value } = await parsePartialJson(
     reply.slice(reply.indexOf('{')).replace(/\s*```\s*$/, ''),

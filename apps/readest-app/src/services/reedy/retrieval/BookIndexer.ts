@@ -96,12 +96,15 @@ export class BookIndexer {
         return;
       }
 
-      await this.reedy.ensureEmbeddingsTable(model.dim);
       await this.reedy.insertChunks(chunks);
 
       await this.embedAndStore(chunks, model, options);
 
-      await this.reedy.setIndexingStatus(bookHash, 'indexed', {
+      await this.reedy.upsertBookMeta({
+        bookHash,
+        embeddingModel: model.id,
+        embeddingDim: model.dim,
+        indexingStatus: 'indexed',
         chunkCount: chunks.length,
         indexedAt: Date.now(),
         error: null,
@@ -150,6 +153,7 @@ export class BookIndexer {
     const batchSize = Math.max(1, model.batchSize ?? DEFAULT_BATCH_SIZE);
     const total = chunks.length;
     let done = 0;
+    let spaceId: string | undefined;
     for (let i = 0; i < total; i += batchSize) {
       if (options.signal?.aborted) {
         throw new Error('indexing aborted');
@@ -159,6 +163,12 @@ export class BookIndexer {
         batch.map((c) => c.text),
         { signal: options.signal },
       );
+      if (i === 0) {
+        spaceId = model.id;
+        await this.reedy.ensureEmbeddingsTable(model.dim);
+      } else if (spaceId !== model.id) {
+        throw new Error('The embedding space changed during indexing. Start indexing again.');
+      }
       if (vectors.length !== batch.length) {
         throw new Error(
           `embedding model returned ${vectors.length} vectors for ${batch.length} inputs`,

@@ -37,10 +37,9 @@ async function* speakWithMarks(
     utterance.rate = getRate();
     utterance.pitch = getPitch();
     const voice = await getVoice(voiceLang);
-    if (voice) {
-      utterance.voice = voice;
-      setCurrentVoice(voice.voiceURI);
-    }
+    if (!voice) throw new Error('No local system voice is available.');
+    utterance.voice = voice;
+    setCurrentVoice(voice.voiceURI);
     if (voiceLang) {
       utterance.lang = voiceLang;
       setSpeakingLang(voiceLang);
@@ -114,11 +113,14 @@ export class WebSpeechClient implements TTSClient {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
-        this.#voices = this.#synth.getVoices().map((voice) => {
-          const webSpeechVoice = voice as WebSpeechVoice;
-          webSpeechVoice.id = voice.voiceURI || voice.name;
-          return webSpeechVoice;
-        });
+        this.#voices = this.#synth
+          .getVoices()
+          .filter((voice) => voice.localService)
+          .map((voice) => {
+            const webSpeechVoice = voice as WebSpeechVoice;
+            webSpeechVoice.id = voice.voiceURI || voice.name;
+            return webSpeechVoice;
+          });
         // console.log('Voices', this.#voices);
         resolve();
       };

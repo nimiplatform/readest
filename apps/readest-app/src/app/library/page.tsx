@@ -130,6 +130,8 @@ import FailedImportsDialog, { FailedImport } from './components/FailedImportsDia
 import ImportFromFolderDialog, {
   ImportFromFolderResult,
 } from './components/ImportFromFolderDialog';
+import dynamic from 'next/dynamic';
+import PcLibraryDialog from './components/PcLibraryDialog';
 import WebSourcesDialog from './components/WebSourcesDialog';
 import ImportNovelDialog from './components/ImportNovelDialog';
 import ImportPastedTextDialog from './components/ImportPastedTextDialog';
@@ -144,6 +146,8 @@ import DropIndicator from '@/components/DropIndicator';
 import SettingsDialog from '@/components/settings/SettingsDialog';
 import ModalPortal from '@/components/ModalPortal';
 import TransferQueuePanel from './components/TransferQueuePanel';
+
+const ShareLibraryDialog = dynamic(() => import('./components/ShareLibraryDialog'), { ssr: false });
 
 /** Skip tiny non-book artifacts during folder auto-scan (matches the manual import dialog default). */
 const AUTO_IMPORT_MIN_SIZE_BYTES = 20 * 1024;
@@ -281,6 +285,14 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   );
   const [showFeeds, setShowFeeds] = useState(false);
   const [showAddFeed, setShowAddFeed] = useState(false);
+  const [showPcLibrary, setShowPcLibrary] = useState(false);
+  useEffect(() => {
+    const open = () => setShowPcLibrary(true);
+    eventDispatcher.on('readest-pc-library', open);
+    return () => {
+      eventDispatcher.off('readest-pc-library', open);
+    };
+  }, []);
   const [showWebSources, setShowWebSources] = useState(false);
   const [showImportNovel, setShowImportNovel] = useState(false);
   const [showImportPastedText, setShowImportPastedText] = useState(false);
@@ -520,22 +532,21 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   }, [appService?.hasWindow]);
 
   useEffect(() => {
-    if (appService?.hasWindow) {
-      const currentWebview = getCurrentWebview();
-      const unlisten = currentWebview.listen('close-reader-window', async () => {
-        // Reader windows are independent Tauri webviews with their own
-        // libraryStore instance — progress / readingStatus / move-to-front
-        // updates from the reader window do NOT propagate to this main
-        // window's store. Reload from disk so the library reflects the
-        // changes the reader just persisted.
-        const appService = await envConfig.getAppService();
-        const settings = await appService.loadSettings();
-        const library = await appService.loadLibraryBooks();
-        setSettings(settings);
-        setLibrary(library);
-      });
+    if (!appService) return;
+    const refresh = async () => {
+      const settings = await appService.loadSettings();
+      const library = await appService.loadLibraryBooks();
+      setSettings(settings);
+      setLibrary(library);
+    };
+    if (process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop') {
+      window.addEventListener('focus', refresh);
+      return () => window.removeEventListener('focus', refresh);
+    }
+    if (appService.hasWindow) {
+      const unlisten = getCurrentWebview().listen('close-reader-window', refresh);
       return () => {
-        unlisten.then((fn) => fn());
+        void unlisten.then((fn) => fn());
       };
     }
     return;
@@ -1222,7 +1233,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     enabled:
       (settings.autoImportFolders?.length ?? 0) > 0 &&
       libraryLoaded &&
-      isTauriAppPlatform() &&
+      (isTauriAppPlatform() || process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop') &&
       !appService?.isIOSApp,
     folders: settings.autoImportFolders ?? [],
     scanAndImport: autoImportFromWatchedFolders,
@@ -1416,7 +1427,11 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   };
 
   const handleImportBooksFromDirectory = async (dirPath?: string) => {
-    if (!appService || !isTauriAppPlatform()) return;
+    if (
+      !appService ||
+      (!isTauriAppPlatform() && process.env['NEXT_PUBLIC_NIMI_CARRIER'] !== 'desktop')
+    )
+      return;
 
     setIsSelectMode(false);
 
@@ -2002,9 +2017,15 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           onImportBooksFromDirectory={
             appService?.canReadExternalDir ? handleImportBooksFromDirectory : undefined
           }
-          onImportFromWebBrowser={isTauriAppPlatform() ? () => setShowWebSources(true) : undefined}
+          onImportFromWebBrowser={
+            isTauriAppPlatform() || process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop'
+              ? () => setShowWebSources(true)
+              : undefined
+          }
           onImportBookFromNovelUrl={
-            isTauriAppPlatform() ? () => setShowImportNovel(true) : undefined
+            isTauriAppPlatform() || process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop'
+              ? () => setShowImportNovel(true)
+              : undefined
           }
           onOpenCatalogManager={handleShowOPDSDialog}
           onOpenFeeds={handleShowFeeds}
@@ -2144,9 +2165,15 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           onImportBooksFromDirectory={
             appService?.canReadExternalDir ? handleImportBooksFromDirectory : undefined
           }
-          onImportFromWebBrowser={isTauriAppPlatform() ? () => setShowWebSources(true) : undefined}
+          onImportFromWebBrowser={
+            isTauriAppPlatform() || process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop'
+              ? () => setShowWebSources(true)
+              : undefined
+          }
           onImportBookFromNovelUrl={
-            isTauriAppPlatform() ? () => setShowImportNovel(true) : undefined
+            isTauriAppPlatform() || process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop'
+              ? () => setShowImportNovel(true)
+              : undefined
           }
           onOpenCatalogManager={handleShowOPDSDialog}
           onOpenFeeds={handleShowFeeds}
@@ -2252,10 +2279,24 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           }}
         />
       )}
+      {showPcLibrary && process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop' && (
+        <ShareLibraryDialog onClose={() => setShowPcLibrary(false)} />
+      )}
+      {showPcLibrary && process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web' && (
+        <PcLibraryDialog
+          onClose={() => setShowPcLibrary(false)}
+          onImport={async (file) => {
+            await importBooks([{ file }], getImportTargetGroupId());
+          }}
+        />
+      )}
       <WebSourcesDialog
         isOpen={showWebSources}
         onClose={() => setShowWebSources(false)}
         onClip={handleClipWebPage}
+        onDownload={async (file) => {
+          await importBooks([{ file }], getImportTargetGroupId());
+        }}
       />
       <ImportNovelDialog
         isOpen={showImportNovel}

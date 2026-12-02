@@ -1,8 +1,7 @@
-import { type Tool, embed, embedMany } from 'ai';
+import type { Tool } from 'ai';
 import type { BookDoc } from '@/libs/document';
 import type { AppService } from '@/types/system';
-import { ReedyDb } from '@/services/reedy/db/ReedyDb';
-import { BookIndexer } from '@/services/reedy/retrieval/BookIndexer';
+import { openReedyStorage } from '@/services/reedy/db/openReedyStorage';
 import { BookRetriever } from '@/services/reedy/retrieval/BookRetriever';
 import type { EmbeddingModel as ReedyEmbeddingModel } from '@/services/reedy/models/EmbeddingModel';
 import { buildLookupTool, createTurnState } from '@/services/reedy/tools/lookupPassage';
@@ -11,14 +10,12 @@ import {
   ReedyMetrics,
   type ReedyMetricsWriter,
 } from '@/services/reedy/instrumentation';
-import type { DatabaseService } from '@/types/database';
-import { getAIProvider } from '../providers';
+import { getReadestNimiScope } from '@/services/nimi/session';
+import { createReedyEmbeddingModel } from '@/services/reedy/models/registry';
 import type { AISettings, EmbeddingProgress } from '../types';
 import type { BackendIndexOptions, RetrievalBackend } from './retrievalBackend';
 import type { ReedySourceStore } from './reedySourceStore';
 
-const REEDY_DB_KEY = 'reedy';
-const REEDY_DB_FILE = 'reedy.db';
 const DEFAULT_TOP_K = 5;
 
 /**
@@ -33,12 +30,6 @@ const DEFAULT_TOP_K = 5;
 export class ReedyBackend implements RetrievalBackend {
   readonly kind = 'reedy' as const;
 
-  private readonly dbReady: Promise<DatabaseService>;
-  private readonly reedyReady: Promise<{
-    reedy: ReedyDb;
-    indexer: BookIndexer;
-    retriever: BookRetriever;
-  }>;
   private readonly model: ReedyEmbeddingModel;
   /**
    * Metrics writer — lazy because we don't want construction to block on
@@ -51,19 +42,19 @@ export class ReedyBackend implements RetrievalBackend {
 
   constructor(
     private readonly appService: AppService,
-    settings: AISettings,
+    _settings: AISettings,
     private readonly appVersion: string = '0.0.0-dev',
   ) {
-    this.model = adaptEmbeddingModel(settings);
+    this.model = createReedyEmbeddingModel();
     this.sessionId = randomSessionId();
-    this.dbReady = this.appService.openDatabase(REEDY_DB_KEY, REEDY_DB_FILE, 'Data', {
-      experimental: ['index_method'],
-    });
-    this.reedyReady = this.dbReady.then((svc) => {
-      this.metrics = new ReedyMetrics(svc, this.appVersion, this.sessionId);
-      const reedy = new ReedyDb(svc);
-      return { reedy, indexer: new BookIndexer(reedy), retriever: new BookRetriever(reedy) };
-    });
+  }
+
+  private async storage() {
+    const storage = await openReedyStorage(this.appService);
+    if (this.metrics instanceof NoopReedyMetrics) {
+      this.metrics = new ReedyMetrics(storage.connection, this.appVersion, this.sessionId);
+    }
+    return storage;
   }
 
   /** Surface the metrics writer so the AI panel can call exportBundle(). */
@@ -72,7 +63,7 @@ export class ReedyBackend implements RetrievalBackend {
   }
 
   async isIndexed(bookHash: string): Promise<boolean> {
-    const { reedy } = await this.reedyReady;
+    const { reedy } = await this.storage();
     const meta = await reedy.getBookMeta(bookHash);
     return meta?.indexingStatus === 'indexed' || meta?.indexingStatus === 'empty_index';
   }
@@ -82,10 +73,13 @@ export class ReedyBackend implements RetrievalBackend {
     bookHash: string,
     options?: BackendIndexOptions,
   ): Promise<void> {
-    const { indexer, reedy } = await this.reedyReady;
+    const scope = getReadestNimiScope();
+    const signal = options?.signal ? AbortSignal.any([options.signal, scope.signal]) : scope.signal;
+    const { indexer, reedy } = await this.storage();
+    signal.throwIfAborted();
     this.metrics.log('book_indexing_started', { bookHash });
     try {
-      await indexer.indexBook(bookDoc, bookHash, this.model, {
+      await indexer.indexBook(bookDoc, bookHash, createReedyEmbeddingModel(), {
         onProgress: options?.onProgress
           ? (event): void => {
               const phaseMap: Record<typeof event.phase, EmbeddingProgress['phase']> = {
@@ -99,7 +93,7 @@ export class ReedyBackend implements RetrievalBackend {
               });
             }
           : undefined,
-        signal: options?.signal,
+        signal,
       });
       const meta = await reedy.getBookMeta(bookHash);
       this.metrics.log('book_indexed', {
@@ -116,7 +110,7 @@ export class ReedyBackend implements RetrievalBackend {
   }
 
   async clearBook(bookHash: string): Promise<void> {
-    const { reedy } = await this.reedyReady;
+    const { reedy } = await this.storage();
     await reedy.dropBookData(bookHash);
   }
 
@@ -131,7 +125,7 @@ export class ReedyBackend implements RetrievalBackend {
     // to the sourceStore — the Sources dropdown reads from the same store.
     const lazyRetriever: BookRetriever = {
       search: async (searchArgs) => {
-        const { retriever } = await this.reedyReady;
+        const { retriever } = await this.storage();
         const res = await retriever.search(searchArgs);
         if (res.passages.length > 0) {
           sourceStore.append(turnId, res.passages);
@@ -181,64 +175,6 @@ function mapToolEventToMetricEvent(
 function randomSessionId(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
   return `session-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-/**
- * Wrap the active AI provider's Vercel `EmbeddingModel` into Reedy's
- * narrower interface (id + dim + embed). We don't import provider modules
- * directly — they're already constructed by `getAIProvider(settings)`.
- */
-function adaptEmbeddingModel(settings: AISettings): ReedyEmbeddingModel {
-  const provider = getAIProvider(settings);
-  const vercelModel = provider.getEmbeddingModel();
-  const id = embeddingModelIdFor(settings);
-  const batchSize = settings.provider === 'ollama' ? 4 : 16;
-
-  // Cache the dim after the first round-trip so we don't re-probe per batch.
-  let dim: number | null = null;
-
-  return {
-    id,
-    get dim(): number {
-      if (dim == null) {
-        throw new Error(
-          'embedding model dim unknown — call embed([sample]) once before reading dim',
-        );
-      }
-      return dim;
-    },
-    batchSize,
-    async embed(texts, opts): Promise<number[][]> {
-      if (texts.length === 0) return [];
-      if (texts.length === 1) {
-        const { embedding } = await embed({
-          model: vercelModel,
-          value: texts[0]!,
-          abortSignal: opts?.signal,
-        });
-        dim ??= embedding.length;
-        return [embedding];
-      }
-      const { embeddings } = await embedMany({
-        model: vercelModel,
-        values: texts,
-        abortSignal: opts?.signal,
-      });
-      if (embeddings.length > 0) dim ??= embeddings[0]!.length;
-      return embeddings;
-    },
-  };
-}
-
-function embeddingModelIdFor(settings: AISettings): string {
-  switch (settings.provider) {
-    case 'ollama':
-      return settings.ollamaEmbeddingModel || 'nomic-embed-text';
-    case 'ai-gateway':
-      return settings.aiGatewayEmbeddingModel || 'openai/text-embedding-3-small';
-    case 'openrouter':
-      return settings.openrouterEmbeddingModel || 'openai/text-embedding-3-small';
-  }
 }
 
 export { DEFAULT_TOP_K };

@@ -1,8 +1,8 @@
+import { NIMI_TRANSLATOR } from '@/services/translators/custom/constants';
 import { create } from 'zustand';
 import type { EnvConfigType } from '@/services/environment';
 import type { CustomTranslator, TranslationPrompt } from '@/types/translation';
 import { useSettingsStore } from './settingsStore';
-import { isOnDeviceLLMSupported } from '@/services/translators/custom/onDevice';
 import { getReplicaPersistEnv } from '@/services/sync/replicaPersist';
 import { publishReplicaDelete, publishReplicaUpsert } from '@/services/sync/replicaPublish';
 import {
@@ -209,16 +209,4 @@ export const findTranslationPrompt = (id: string): TranslationPrompt | undefined
   useSettingsStore.getState().settings?.translationPrompts?.find((p) => p.id === id);
 
 /** Usable LLM translators, e.g. for the AI context dictionary (#5544). */
-export const getLLMTranslators = (): CustomTranslator[] => {
-  const { loaded, translators } = useCustomTranslatorStore.getState();
-  const list = loaded
-    ? translators
-    : (useSettingsStore.getState().settings?.customTranslators ?? []);
-  return list.filter(
-    (t) =>
-      (t.type === 'openai-compatible' ||
-        (t.type === 'apple-intelligence' && isOnDeviceLLMSupported())) &&
-      !t.deletedAt &&
-      !t.disabled,
-  );
-};
+export const getLLMTranslators = (): CustomTranslator[] => [NIMI_TRANSLATOR];

@@ -206,7 +206,8 @@ describe('LangPanel — Custom Translators premium gate', () => {
     expect(getCustomTranslatorsRow().textContent).not.toContain('Premium');
     fireEvent.click(getCustomTranslatorsRow());
     expect(state.push).not.toHaveBeenCalled();
-    expect(screen.getByText('Add Translator')).toBeTruthy();
+    expect(screen.getByText('Add Prompt')).toBeTruthy();
+    expect(screen.queryByText('Add Translator')).toBeNull();
   });
 });
 

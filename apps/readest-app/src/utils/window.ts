@@ -203,12 +203,25 @@ export const toggleFullScreen = async (appService: AppService | null) => {
   }
 };
 
+export function supportsReaderWindows(service: { hasWindow: boolean } | null | undefined) {
+  return !!service && (service.hasWindow || process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop');
+}
+
 export const tauriHandleSetAlwaysOnTop = async (isAlwaysOnTop: boolean) => {
+  if (process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop') {
+    const { invokeShell } = await import('@nimiplatform/kit/shell/renderer/bridge');
+    await invokeShell('readest.window.pin', { pinned: isAlwaysOnTop });
+    return;
+  }
   const windows = await getAllWindows();
   await Promise.all(windows.map((w) => w.setAlwaysOnTop(isAlwaysOnTop)));
 };
 
 export const tauriGetAlwaysOnTop = async () => {
+  if (process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop') {
+    const { invokeShell } = await import('@nimiplatform/kit/shell/renderer/bridge');
+    return invokeShell<boolean>('readest.window.isPinned');
+  }
   const currentWindow = getCurrentWindow();
   return await currentWindow.isAlwaysOnTop();
 };

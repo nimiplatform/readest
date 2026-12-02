@@ -19,7 +19,10 @@ const isTauriAppPlatform = () => process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'ta
 // so CDNs that gate images on the browser shape — NYT, WSJ, paywalled
 // CDNs — cooperate.
 const httpFetch = (url: string, referer: string | null, init?: RequestInit): Promise<Response> => {
-  if (!isTauriAppPlatform() || url.startsWith('data:')) {
+  if (
+    (!isTauriAppPlatform() && process.env['NEXT_PUBLIC_NIMI_CARRIER'] !== 'desktop') ||
+    url.startsWith('data:')
+  ) {
     return globalThis.fetch(url, { credentials: 'include', ...init });
   }
   const baseHeaders = imageFetchHeaders(referer);

@@ -125,13 +125,11 @@ describe('XRayView', () => {
     expect(h.stopXRayUpdate).toHaveBeenCalledWith('hash-1');
   });
 
-  it('asks for a translator when there is none', async () => {
+  it('points readers to their Nimi text model when extraction is unavailable', async () => {
     h.xray = null;
     h.available = false;
     await renderView();
     expect(screen.queryByRole('button', { name: 'Update X-Ray' })).toBeNull();
-    expect(
-      screen.getByText('Add an OpenAI-compatible translator in Custom Translators to use it.'),
-    ).toBeTruthy();
+    expect(screen.getByText('Check the text model in Nimi and your reading plan.')).toBeTruthy();
   });
 });

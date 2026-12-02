@@ -1,0 +1,8 @@
+app_id: io.github.nimiplatform.readest
+display_name: Readest
+version: 0.12.26
+npm_package_name: "@readest/monorepo"
+cargo_package_name: readest-monorepo-shell
+native_bundle_identifier: ai.nimi.apps.io.github.nimiplatform.readest
+package_author: Bilingify LLC and Readest contributors
+identity_role: scaffold-generated-authoring-input

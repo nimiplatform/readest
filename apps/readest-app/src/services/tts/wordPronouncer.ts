@@ -1,42 +1,17 @@
+import { NimiSpeechProvider } from './providers/nimi';
 import { AppService } from '@/types/system';
-import { EdgeSpeechTTS, EdgeTTSPayload } from '@/libs/edgeTTS';
-import { isTauriAppPlatform } from '@/services/environment';
-import { isSameLang } from '@/utils/lang';
 import { genSSMLRaw } from '@/utils/ssml';
 import { TTSClient } from './TTSClient';
-import { TTSUtils } from './TTSUtils';
 import { NativeTTSClient } from './NativeTTSClient';
 import { WebSpeechClient } from './WebSpeechClient';
 import { WebAudioPlayer } from './WebAudioPlayer';
 import type { TTSAudioContext } from './WebAudioPlayer';
-
-// Speaks a single dictionary word as fast as possible. Unlike the reader's
-// TTSController, this never runs EdgeTTSClient.init() (which wastes a round
-// trip synthesizing "test") and never spins up a full speaking session — it
-// calls EdgeSpeechTTS directly (whose static MP3 cache makes repeat words
-// instant) and schedules one chunk on a dedicated Web Audio context. Edge is
-// tried first while online (wss, then the authenticated https proxy); offline
-// requests and Edge failures use the platform speech client. See issue #4876.
-
-const EDGE_TTS_NAME = 'edge-tts';
-const DEFAULT_EDGE_VOICE = 'en-US-AriaNeural';
 
 export type PronounceStatus = 'playing' | 'ended' | 'error';
 
 export interface PronounceWordOptions {
   appService?: AppService | null;
 }
-
-// Choose an Edge voice for a language: the user's preferred Edge voice for that
-// language (as picked in TTS settings) when it exists, else the first voice
-// whose locale matches, else a safe English default.
-export const pickEdgeVoiceId = (lang: string): string => {
-  const preferred = TTSUtils.getPreferredVoice(EDGE_TTS_NAME, lang);
-  const voices = EdgeSpeechTTS.voices;
-  if (preferred && voices.some((v) => v.id === preferred)) return preferred;
-  const match = voices.find((v) => isSameLang(v.lang, lang));
-  return match?.id ?? DEFAULT_EDGE_VOICE;
-};
 
 // A dedicated context, isolated from the reader's shared-context TTS so
 // pronouncing a word can never resume/suspend or overlap an active read-aloud
@@ -49,11 +24,6 @@ const getPlayer = (): WebAudioPlayer | null => {
   }
   return dedicatedPlayer;
 };
-
-// Reused across calls; EdgeSpeechTTS keeps its MP3/boundary caches on static
-// members, so this just avoids per-call allocation.
-const edgeWss = new EdgeSpeechTTS('wss');
-const edgeHttps = new EdgeSpeechTTS('https');
 
 // Bumped on every new request so a slower in-flight synth/fetch can detect it
 // has been superseded and bail before touching the player or status.
@@ -82,20 +52,6 @@ export const cancelWordPronounce = (): void => {
   requestToken++;
   getPlayer()?.abortSession();
   stopFallback();
-};
-
-// Edge audio bytes: direct wss first; on failure the authenticated https proxy
-// (the reader's own fallback for browsers that block Bing). The proxy throws
-// "Not authenticated" when logged out, which propagates to the speech fallback.
-// On Tauri the native wss transport is the only Edge path — never retry via
-// the proxy (a cross-origin /api/tts/edge request, e.g. fired when offline).
-const fetchEdgeAudio = async (payload: EdgeTTSPayload): Promise<ArrayBuffer> => {
-  try {
-    return (await edgeWss.createAudioData(payload)).data;
-  } catch (err) {
-    if (isTauriAppPlatform()) throw err;
-    return (await edgeHttps.createAudioData(payload)).data;
-  }
 };
 
 const speakViaFallback = async (
@@ -163,14 +119,18 @@ export const pronounceWord = async (
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (player && !isOffline) {
     try {
-      const voice = pickEdgeVoiceId(voiceLang);
-      const data = await fetchEdgeAudio({
-        lang: voiceLang,
-        text: trimmed,
-        voice,
-        rate: 1.0,
-        pitch: 1.0,
-      });
+      const provider = new NimiSpeechProvider();
+      const controller = new AbortController();
+      fallbackAbort = controller;
+      const { audio: data } = await provider.synthesize(
+        {
+          lang: voiceLang,
+          text: trimmed,
+          voice: provider.fallbackVoiceId,
+          pitch: 1,
+        },
+        controller.signal,
+      );
       if (token !== requestToken) return;
       const buffer = await player.decode(data);
       if (token !== requestToken) return;
@@ -184,7 +144,7 @@ export const pronounceWord = async (
       return;
     } catch (err) {
       if (token !== requestToken) return;
-      console.warn('[dict-tts] Edge pronunciation failed, falling back', err);
+      console.warn('[dict-tts] Nimi pronunciation failed, falling back', err);
     }
   }
 

@@ -16,7 +16,9 @@ vi.mock('ai', async (importOriginal) => {
     }),
   };
 });
-vi.mock('@/services/ai/utils/httpFetch', () => ({ getAIFetch: () => vi.fn() }));
+vi.mock('@/services/ai/providers', () => ({
+  getReadingModel: async (abortSignal: AbortSignal) => ({ model: 'reading-test', abortSignal }),
+}));
 
 import {
   buildSelectionContext,

@@ -678,7 +678,7 @@ describe('DictionarySheet — context dictionary AI translator (#7669)', () => {
   beforeEach(() => {
     contextLookup.mockImplementation(
       async (word: string, ctx: DictionaryLookupContext): Promise<DictionaryLookupOutcome> => {
-        const id = useCustomDictionaryStore.getState().settings.contextTranslatorId ?? 'gpt';
+        const id = 'Nimi';
         ctx.container.append(document.createTextNode(`${id} explains ${word}`));
         return { ok: true, headword: word, sourceLabel: id };
       },
@@ -689,126 +689,21 @@ describe('DictionarySheet — context dictionary AI translator (#7669)', () => {
     useCustomTranslatorStore.setState({ translators: [], loaded: false });
   });
 
-  it('asks another of the AI translators from the card, without re-asking the other cards', async () => {
+  it('looks up the same word in both the book dictionary and Nimi after a provider migration', async () => {
     useCustomTranslatorStore.setState({
       loaded: true,
-      translators: [llm('gpt', 'GPT'), llm('claude', 'Claude')],
+      translators: [llm('old-a', 'Legacy A'), llm('old-b', 'Legacy B')],
     });
-    let starDictLookups = 0;
-    const starDict = buildRealStarDictProvider();
-    providersForNextRender.push(
-      {
-        ...starDict,
-        lookup: (word, ctx) => {
-          starDictLookups++;
-          return starDict.lookup(word, ctx);
-        },
-      },
-      {
-        id: 'builtin:context',
-        kind: 'builtin',
-        label: 'Context Dictionary',
-        lookup: contextLookup,
-      },
-    );
-    renderSheet({ word: 'hello' });
-
-    await waitFor(() => expect(screen.getByText('gpt explains hello')).toBeTruthy());
-    await waitFor(() => expect(screen.getByText('CMU American English spelling')).toBeTruthy());
-    const lookupsBefore = starDictLookups;
-    const picker = screen.getByLabelText('AI Translator') as HTMLSelectElement;
-    expect(picker.value).toBe('gpt');
-    const contextCard = picker.closest('[data-testid="dict-card"]')!;
-    const expanded = contextCard.getAttribute('aria-expanded');
-
-    fireEvent.click(picker);
-    expect(contextCard.getAttribute('aria-expanded')).toBe(expanded);
-
-    await act(async () => {
-      fireEvent.change(picker, { target: { value: 'claude' } });
-    });
-
-    await waitFor(() => expect(screen.getByText('claude explains hello')).toBeTruthy());
-    expect(screen.queryByText('gpt explains hello')).toBeNull();
-    expect(useCustomDictionaryStore.getState().settings.contextTranslatorId).toBe('claude');
-    await waitFor(() =>
-      expect(saveSettings).toHaveBeenCalledWith(
-        expect.objectContaining({
-          dictionarySettings: expect.objectContaining({ contextTranslatorId: 'claude' }),
-        }),
-      ),
-    );
-    expect(starDictLookups).toBe(lookupsBefore);
-  });
-
-  it('keeps the other cards and the picker in place while the new translator answers', async () => {
-    useCustomTranslatorStore.setState({
-      loaded: true,
-      translators: [llm('gpt', 'GPT'), llm('claude', 'Claude')],
-    });
-    let release!: () => void;
-    contextLookup.mockImplementation(
-      async (word: string, ctx: DictionaryLookupContext): Promise<DictionaryLookupOutcome> => {
-        const id = useCustomDictionaryStore.getState().settings.contextTranslatorId ?? 'gpt';
-        if (id === 'claude') await new Promise<void>((resolve) => (release = resolve));
-        ctx.container.append(document.createTextNode(`${id} explains ${word}`));
-        return { ok: true, headword: word, sourceLabel: id };
-      },
-    );
-    const fixed = (id: string): DictionaryProvider => ({
-      id,
-      kind: 'stardict',
-      label: id,
-      async lookup(word, ctx) {
-        ctx.container.append(document.createTextNode(`${id}: ${word}`));
-        return { ok: true, headword: word, sourceLabel: id };
-      },
-    });
-    providersForNextRender.push(fixed('one'), fixed('two'), fixed('three'), {
+    providersForNextRender.push(buildRealStarDictProvider(), {
       id: 'builtin:context',
       kind: 'builtin',
       label: 'Context Dictionary',
       lookup: contextLookup,
     });
     renderSheet({ word: 'hello' });
-
-    await waitFor(() => expect(screen.getByText('gpt explains hello')).toBeTruthy());
-    const picker = screen.getByLabelText('AI Translator') as HTMLSelectElement;
-    const contextCard = picker.closest('[data-testid="dict-card"]')!;
-    const otherCards = () =>
-      screen.getAllByTestId('dict-card').filter((card) => card !== contextCard);
-    // Four results: every card starts collapsed.
-    await waitFor(() =>
-      expect(otherCards().map((c) => c.getAttribute('aria-expanded'))).toEqual([
-        'false',
-        'false',
-        'false',
-      ]),
-    );
-
-    picker.focus();
-    await act(async () => {
-      fireEvent.change(picker, { target: { value: 'claude' } });
-    });
-
-    // While the new translator answers, nothing else moves and focus stays put.
-    expect(otherCards().map((c) => c.getAttribute('aria-expanded'))).toEqual([
-      'false',
-      'false',
-      'false',
-    ]);
-    expect(screen.getByLabelText('AI Translator')).toBe(picker);
-    expect(document.activeElement).toBe(picker);
-    expect(contextCard.querySelector('[data-testid="dict-card-skeleton"]')).not.toBeNull();
-
-    await act(async () => release());
-    await waitFor(() => expect(screen.getByText('claude explains hello')).toBeTruthy());
-    expect(contextCard.querySelector('[data-testid="dict-card-skeleton"]')).toBeNull();
-    expect(otherCards().map((c) => c.getAttribute('aria-expanded'))).toEqual([
-      'false',
-      'false',
-      'false',
-    ]);
+    await waitFor(() => expect(screen.getByText('Nimi explains hello')).toBeTruthy());
+    expect(await screen.findByText('CMU American English spelling')).toBeTruthy();
+    expect(screen.queryByLabelText('AI Translator')).toBeNull();
   });
 
   it('shows no picker with a single AI translator', async () => {
@@ -821,7 +716,7 @@ describe('DictionarySheet — context dictionary AI translator (#7669)', () => {
     });
     renderSheet({ word: 'hello' });
 
-    await waitFor(() => expect(screen.getByText('gpt explains hello')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Nimi explains hello')).toBeTruthy());
     expect(screen.queryByLabelText('AI Translator')).toBeNull();
   });
 });

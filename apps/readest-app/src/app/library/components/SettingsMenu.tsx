@@ -24,7 +24,12 @@ import { useCloudSyncStatus } from '@/hooks/useCloudSyncStatus';
 import { useResponsiveSize } from '@/hooks/useResponsiveSize';
 import { useTransferQueue } from '@/hooks/useTransferQueue';
 import { navigateToLogin, navigateToProfile } from '@/utils/nav';
-import { canToggleFullScreen, tauriHandleSetAlwaysOnTop, toggleFullScreen } from '@/utils/window';
+import {
+  supportsReaderWindows,
+  canToggleFullScreen,
+  tauriHandleSetAlwaysOnTop,
+  toggleFullScreen,
+} from '@/utils/window';
 import { setAboutDialogVisible } from '@/components/AboutWindow';
 import { setMigrateDataDirDialogVisible } from '@/app/library/components/MigrateDataWindow';
 import { requestStoragePermission } from '@/utils/permission';
@@ -394,7 +399,7 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
         />
       )}
       <hr aria-hidden='true' className='border-base-200 my-1' />
-      {appService?.hasWindow && (
+      {supportsReaderWindows(appService) && (
         <MenuItem
           label={_('Open Book in New Window')}
           toggled={settings.openBookInNewWindow}
@@ -404,7 +409,7 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
       {canToggleFullScreen(appService) && (
         <MenuItem label={_('Fullscreen')} onClick={handleFullScreen} />
       )}
-      {appService?.hasWindow && (
+      {supportsReaderWindows(appService) && (
         <MenuItem label={_('Always on Top')} toggled={isAlwaysOnTop} onClick={toggleAlwaysOnTop} />
       )}
       <MenuItem

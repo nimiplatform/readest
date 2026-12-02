@@ -4,14 +4,15 @@ export function buildSystemPrompt(
   bookTitle: string,
   authorName: string,
   chunks: ScoredChunk[],
-  currentPage: number,
+  currentPageIndex: number,
 ): string {
+  const currentPage = currentPageIndex + 1;
   const contextSection =
     chunks.length > 0
       ? `\n\n<BOOK_PASSAGES page_limit="${currentPage}">\n${chunks
           .map((c) => {
             const header = c.chapterTitle || `Section ${c.sectionIndex + 1}`;
-            return `[${header}, Page ${c.pageNumber}]\n${c.text}`;
+            return `[${header}, Page ${c.pageNumber + 1}]\n${c.text}`;
           })
           .join('\n\n')}\n</BOOK_PASSAGES>`
       : '\n\n[No indexed content available for pages you have read yet.]';

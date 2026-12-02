@@ -1,6 +1,6 @@
-import { streamText, stepCountIs } from 'ai';
+import { streamText, isStepCount } from 'ai';
 import type { ChatModelAdapter, ChatModelRunResult } from '@assistant-ui/react';
-import { getAIProvider } from '../providers';
+import { getReadingModel } from '../providers';
 import { aiLogger } from '../logger';
 import { buildSystemPrompt } from '../prompts';
 import type { AISettings, ScoredChunk } from '../types';
@@ -24,39 +24,6 @@ export interface TauriAdapterOptions {
   sourceStore: ReedySourceStore;
   /** Called when a new turn starts so the UI can switch its subscription. */
   onTurnStart?: (turnId: string) => void;
-}
-
-async function* streamViaApiRoute(
-  messages: Array<{ role: string; content: string }>,
-  systemPrompt: string,
-  settings: AISettings,
-  abortSignal?: AbortSignal,
-): AsyncGenerator<string> {
-  const response = await fetch('/api/ai/chat', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      messages,
-      system: systemPrompt,
-      apiKey: settings.aiGatewayApiKey,
-      model: settings.aiGatewayModel || 'google/gemini-2.5-flash-lite',
-    }),
-    signal: abortSignal,
-  });
-
-  if (!response.ok) {
-    const error = await response.json().catch(() => ({ error: 'Unknown error' }));
-    throw new Error(error.error || `Chat failed: ${response.status}`);
-  }
-
-  const reader = response.body!.getReader();
-  const decoder = new TextDecoder();
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    yield decoder.decode(value, { stream: true });
-  }
 }
 
 export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatModelAdapter {
@@ -101,37 +68,20 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
           .join('\n'),
       }));
 
-      const useApiRoute = typeof window !== 'undefined' && settings.provider === 'ai-gateway';
-
       try {
         let text = '';
 
+        const request = await getReadingModel(abortSignal);
+        let system: string;
+        let lookupTool;
         if (backend.kind === 'reedy' && backend.buildLookupTool) {
-          // Reedy path: model calls lookupPassage on demand; sources flow
-          // into the store via the tool's onResult hook. We never use the
-          // API route here because the route would need to be extended to
-          // serialize tools — out of scope for MVP. ai-gateway users with
-          // reedy.enabled fall back to direct provider.getModel().
-          const provider = getAIProvider(settings);
-          const tool = backend.buildLookupTool({
+          lookupTool = backend.buildLookupTool({
             bookHash,
             turnId,
             sourceStore,
             spoilerBoundPosition: settings.spoilerProtection ? currentPage : undefined,
           });
-          const systemPrompt = buildReedySystemPrompt(bookTitle, authorName, currentPage);
-          const result = streamText({
-            model: provider.getModel(),
-            system: systemPrompt,
-            messages: aiMessages,
-            tools: { lookupPassage: tool },
-            stopWhen: stepCountIs(3),
-            abortSignal,
-          });
-          for await (const chunk of result.textStream) {
-            text += chunk;
-            yield { content: [{ type: 'text', text }] };
-          }
+          system = buildReedySystemPrompt(bookTitle, authorName, currentPage);
         } else {
           // Legacy IDB path: chunks go into the system prompt before the
           // first stream tick; no tool calls.
@@ -150,33 +100,26 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
             }
           }
 
-          const systemPrompt = buildSystemPrompt(bookTitle, authorName, chunks, currentPage);
-
-          if (useApiRoute) {
-            for await (const chunk of streamViaApiRoute(
-              aiMessages,
-              systemPrompt,
-              settings,
-              abortSignal,
-            )) {
-              text += chunk;
-              yield { content: [{ type: 'text', text }] };
-            }
-          } else {
-            const provider = getAIProvider(settings);
-            const result = streamText({
-              model: provider.getModel(),
-              system: systemPrompt,
-              messages: aiMessages,
-              abortSignal,
-            });
-            for await (const chunk of result.textStream) {
-              text += chunk;
-              yield { content: [{ type: 'text', text }] };
-            }
+          system = buildSystemPrompt(bookTitle, authorName, chunks, currentPage);
+        }
+        request.abortSignal.throwIfAborted();
+        const result = streamText({
+          ...request,
+          system,
+          messages: aiMessages,
+          maxRetries: 0,
+          ...(lookupTool ? { tools: { lookupPassage: lookupTool }, stopWhen: isStepCount(3) } : {}),
+        });
+        for await (const part of result.fullStream) {
+          request.abortSignal.throwIfAborted();
+          if (part.type === 'error') throw part.error;
+          if (part.type === 'abort') throw new DOMException('Aborted', 'AbortError');
+          if (part.type === 'text-delta') {
+            text += part.text;
+            yield { content: [{ type: 'text', text }] };
           }
         }
-
+        request.abortSignal.throwIfAborted();
         aiLogger.chat.complete(text.length);
       } catch (error) {
         if ((error as Error).name !== 'AbortError') {

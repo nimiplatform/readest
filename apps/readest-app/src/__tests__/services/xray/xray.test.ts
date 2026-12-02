@@ -13,8 +13,8 @@ vi.mock('@/utils/access', () => ({
   getSignedInToken: () => 'token',
   isCustomTranslatorAllowed: () => h.premium,
 }));
-vi.mock('@/services/translators/custom/openaiCompatible', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/services/translators/custom/openaiCompatible')>()),
+vi.mock('@/services/translators/custom/nimi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/translators/custom/nimi')>()),
   generateChatText: h.generateChatText,
 }));
 vi.mock('@/services/environment', async (importOriginal) => ({

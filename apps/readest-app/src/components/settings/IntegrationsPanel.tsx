@@ -37,6 +37,7 @@ import { useLocalSendStore } from '@/store/localsendStore';
 import { CatalogManager } from '@/app/opds/components/CatalogManager';
 import { saveSysSettings } from '@/helpers/settings';
 import { isCloudSyncAllowed } from '@/utils/access';
+import { hasLocalSend } from '@/services/localsend/platform';
 import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 import {
   getLocalSendAlias,
@@ -690,7 +691,7 @@ const IntegrationsPanel: React.FC = () => {
 
       {/* Nearby BookDrop is the one integration that is on by default, and it
           listens on the local network, so it leads the panel (#6360). */}
-      {isTauriAppPlatform() && (
+      {hasLocalSend() && (
         <div className='w-full' data-setting-id='settings.integrations.localsend'>
           <SectionTitle className='mb-2'>{_('Local Network')}</SectionTitle>
           <div className='card eink-bordered border-base-200 bg-base-100 overflow-hidden border'>

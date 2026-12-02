@@ -39,9 +39,9 @@ describe('ReedyDb · memory', () => {
       expect(indexes).toHaveLength(1);
     });
 
-    it('does NOT create reedy_memory_embeddings at migration time (lazy)', async () => {
+    it('does NOT create reedy_memory_vectors at migration time (lazy)', async () => {
       const tables = await svc.select<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='reedy_memory_embeddings'",
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='reedy_memory_vectors'",
       );
       expect(tables).toHaveLength(0);
     });
@@ -51,7 +51,7 @@ describe('ReedyDb · memory', () => {
     it('creates the table on first call', async () => {
       await reedy.ensureMemoryEmbeddingsTable(DIM);
       const rows = await svc.select(
-        "SELECT name FROM sqlite_master WHERE name='reedy_memory_embeddings'",
+        "SELECT name FROM sqlite_master WHERE name='reedy_memory_vectors'",
       );
       expect(rows).toHaveLength(1);
     });
@@ -61,7 +61,7 @@ describe('ReedyDb · memory', () => {
       await reedy.ensureMemoryEmbeddingsTable(DIM);
       await reedy.ensureMemoryEmbeddingsTable(DIM);
       const rows = await svc.select(
-        "SELECT name FROM sqlite_master WHERE name='reedy_memory_embeddings'",
+        "SELECT name FROM sqlite_master WHERE name='reedy_memory_vectors'",
       );
       expect(rows).toHaveLength(1);
     });
@@ -117,7 +117,7 @@ describe('ReedyDb · memory', () => {
         embedding: unit([1, 0, 0, 0]),
       });
       const embRows = await svc.select<{ extracted: string }>(
-        `SELECT vector_extract(embedding) AS extracted FROM reedy_memory_embeddings WHERE memory_id = '${row.id}'`,
+        `SELECT vector_extract(embedding) AS extracted FROM reedy_memory_vectors WHERE memory_id = '${row.id}'`,
       );
       expect(embRows).toHaveLength(1);
       const parsed = JSON.parse(embRows[0]!.extracted) as number[];
@@ -132,7 +132,7 @@ describe('ReedyDb · memory', () => {
         embedding: unit([0, 1, 0, 0]),
       });
       const after = await svc.select<{ extracted: string }>(
-        `SELECT vector_extract(embedding) AS extracted FROM reedy_memory_embeddings WHERE memory_id = '${row.id}'`,
+        `SELECT vector_extract(embedding) AS extracted FROM reedy_memory_vectors WHERE memory_id = '${row.id}'`,
       );
       const parsedAfter = JSON.parse(after[0]!.extracted) as number[];
       expect(Math.abs(parsedAfter[1]! - 1)).toBeLessThan(0.01);
@@ -177,7 +177,7 @@ describe('ReedyDb · memory', () => {
       });
       await reedy.deleteMemory('user', 'u1', 'k');
       const embs = await svc.select(
-        `SELECT memory_id FROM reedy_memory_embeddings WHERE memory_id = '${row.id}'`,
+        `SELECT memory_id FROM reedy_memory_vectors WHERE memory_id = '${row.id}'`,
       );
       expect(embs).toHaveLength(0);
     });
@@ -265,7 +265,7 @@ describe('ReedyDb · memory', () => {
       const rows = await svc.select('SELECT id FROM reedy_memory');
       expect(rows).toHaveLength(0);
       const embTable = await svc.select<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE name='reedy_memory_embeddings'",
+        "SELECT name FROM sqlite_master WHERE name='reedy_memory_vectors'",
       );
       expect(embTable).toHaveLength(0);
     });

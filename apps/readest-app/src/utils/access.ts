@@ -1,5 +1,5 @@
 import { jwtDecode } from 'jwt-decode';
-import { supabase } from '@/utils/supabase';
+import { readCachedReadestSession, supabase } from '@/utils/supabase';
 import { UserPlan } from '@/types/quota';
 import {
   DEFAULT_DAILY_TRANSLATION_QUOTA,
@@ -300,14 +300,14 @@ export const getDailyTranslationPlanData = (token: string) => {
 };
 
 export const getAccessToken = async (): Promise<string | null> => {
-  // In browser context there might be two instances of supabase one in the app route
-  // and the other in the pages route, and they might have different sessions
-  // making the access token invalid for API calls. In that case we should use localStorage.
-  if (isWebAppPlatform()) {
-    return localStorage.getItem('token') ?? null;
-  }
   const { data } = await supabase.auth.getSession();
-  return data?.session?.access_token ?? null;
+  const session = data?.session;
+  if (!session) return null;
+  if (isWebAppPlatform()) {
+    const admitted = JSON.parse(localStorage.getItem('user') || 'null');
+    if (session.user.id !== admitted?.id) return null;
+  }
+  return session.access_token;
 };
 
 /**
@@ -317,7 +317,12 @@ export const getAccessToken = async (): Promise<string | null> => {
  * outages, while {@link getAccessToken} returns null once the session expires
  * and can't refresh (#7827). It may be expired, so never send it to a server.
  */
-export const getSignedInToken = (): string | null => localStorage.getItem('token');
+export const getSignedInToken = (): string | null => {
+  const admitted = JSON.parse(localStorage.getItem('user') || 'null');
+  if (!admitted) return null;
+  const session = readCachedReadestSession();
+  return session && session.userId === admitted.id ? session.accessToken : null;
+};
 
 export const getUserID = async (): Promise<string | null> => {
   if (isWebAppPlatform()) {

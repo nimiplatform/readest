@@ -11,12 +11,8 @@ import { DEFAULT_PROMPT_ID, DEFAULT_TRANSLATION_PROMPT } from '@/services/transl
 import type { TranslationPrompt } from '@/types/translation';
 import { BoxedList, NavigationRow, SettingLabel, Tips } from './primitives';
 import SubPageHeader from './SubPageHeader';
-import CustomTranslatorEditor from './CustomTranslatorEditor';
 
-type Page =
-  | { kind: 'list' }
-  | { kind: 'translator'; id?: string }
-  | { kind: 'prompt'; id?: string; template?: string };
+type Page = { kind: 'list' } | { kind: 'prompt'; id?: string; template?: string };
 
 export const AddButton: React.FC<{ label: string; onClick: () => void }> = ({ label, onClick }) => (
   <button
@@ -179,28 +175,16 @@ interface CustomTranslatorsProps {
   onBack: () => void;
 }
 
-const CustomTranslators: React.FC<CustomTranslatorsProps> = ({ targetLang, onBack }) => {
+const CustomTranslators: React.FC<CustomTranslatorsProps> = ({ onBack }) => {
   const _ = useTranslation();
   const { envConfig } = useEnv();
   const [page, setPage] = useState<Page>({ kind: 'list' });
-  const translators = useCustomTranslatorStore((s) => s.translators).filter((t) => !t.deletedAt);
   const prompts = useCustomTranslatorStore((s) => s.prompts).filter((p) => !p.deletedAt);
   const backToList = () => setPage({ kind: 'list' });
 
   useEffect(() => {
     ensureCustomTranslatorsLoaded(envConfig);
   }, [envConfig]);
-
-  if (page.kind === 'translator') {
-    return (
-      <CustomTranslatorEditor
-        key={page.id ?? 'new'}
-        translator={translators.find((t) => t.id === page.id)}
-        targetLang={targetLang}
-        onBack={backToList}
-      />
-    );
-  }
 
   if (page.kind === 'prompt') {
     return (
@@ -220,38 +204,9 @@ const CustomTranslators: React.FC<CustomTranslatorsProps> = ({ targetLang, onBac
       <SubPageHeader
         parentLabel={_('Language')}
         currentLabel={_('Custom Translators')}
-        description={_(
-          'Add translation services with your own API key, and prompts that tell AI translators how to translate.',
-        )}
+        description={_('Choose the instructions Nimi uses to translate this book.')}
         onBack={onBack}
       />
-
-      <div className='space-y-2'>
-        {translators.length > 0 && (
-          <BoxedList title={_('Translators')} cardClassName='overflow-hidden'>
-            {translators.map((t) => (
-              <NavigationRow
-                key={t.id}
-                title={t.name}
-                status={[
-                  t.type === 'deepl'
-                    ? 'DeepL'
-                    : t.type === 'apple-intelligence'
-                      ? _('On-Device')
-                      : t.model,
-                  t.disabled ? _('Disabled') : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-                onClick={() => setPage({ kind: 'translator', id: t.id })}
-              />
-            ))}
-          </BoxedList>
-        )}
-        <div className='grid grid-cols-1'>
-          <AddButton label={_('Add Translator')} onClick={() => setPage({ kind: 'translator' })} />
-        </div>
-      </div>
 
       <div className='space-y-2'>
         <BoxedList title={_('Prompts')} cardClassName='overflow-hidden'>

@@ -37,7 +37,10 @@ export const isMacPlatform = () =>
 
 export const getCommandPaletteShortcut = () => (isMacPlatform() ? '⌘⇧P' : 'Ctrl+Shift+P');
 
-const isWebDevMode = () => process.env['NODE_ENV'] === 'development' && isWebAppPlatform();
+const isWebDevMode = () =>
+  process.env['NODE_ENV'] === 'development' &&
+  isWebAppPlatform() &&
+  !process.env['NEXT_PUBLIC_NIMI_CARRIER'];
 
 // Dev API only in development mode and web platform
 // with command `pnpm dev-web`

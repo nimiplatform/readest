@@ -257,9 +257,9 @@ const indexedDBFileSystem: FileSystem = {
     return new Promise<boolean>((resolve, reject) => {
       const transaction = db.transaction('files', 'readonly');
       const store = transaction.objectStore('files');
-      const request = store.get(fp);
+      const request = store.getKey(fp);
 
-      request.onsuccess = () => resolve(!!request.result);
+      request.onsuccess = () => resolve(request.result !== undefined);
       request.onerror = () => reject(request.error);
     });
   },
@@ -304,6 +304,7 @@ const indexedDBFileSystem: FileSystem = {
 
 export class WebAppService extends BaseAppService {
   fs = indexedDBFileSystem;
+  override canReadExternalDir = process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop';
   override isMobile = ['android', 'ios'].includes(getOSPlatform());
   override appPlatform = 'web' as AppPlatform;
   override supportsCanvasContext2DFilter = !isSafariBrowser();
@@ -312,6 +313,10 @@ export class WebAppService extends BaseAppService {
   override hasSafeAreaInset = isPWA();
 
   override async init() {
+    if (this.canReadExternalDir) {
+      const { withDesktopFolders } = await import('./nimi/desktop-folders');
+      this.fs = withDesktopFolders(indexedDBFileSystem);
+    }
     await this.loadSettings();
     await this.prepareBooksDir();
     await this.runMigrations();
@@ -343,7 +348,11 @@ export class WebAppService extends BaseAppService {
     // No-op in web environment
   }
 
-  async selectDirectory(): Promise<string> {
+  async selectDirectory(mode: 'read' | 'write' = 'read'): Promise<string> {
+    if (mode === 'read' && this.canReadExternalDir) {
+      const { chooseReadestFolder } = await import('./nimi/desktop-folders');
+      return chooseReadestFolder();
+    }
     throw new Error('selectDirectory is not supported in browser');
   }
 
@@ -440,8 +449,13 @@ export class WebAppService extends BaseAppService {
     const db = await WebDatabaseService.open(opfsName, opts);
     const { migrate } = await import('./database/migrate');
     const { getMigrations } = await import('./database/migrations');
-    await migrate(db, getMigrations(schema));
-    return db;
+    try {
+      await migrate(db, getMigrations(schema));
+      return db;
+    } catch (error) {
+      await db.close();
+      throw error;
+    }
   }
 
   override async installDatabase(path: string, base: BaseDir, source: File): Promise<void> {

@@ -402,6 +402,15 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
     // this webview, so they go to the library here as well (#7523).
     await runNotebookTransition(bookKeys, async () => {
       if (
+        process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop' &&
+        new URLSearchParams(location.search).get('readerWindow') === '1' &&
+        !ttsSessionManager.getActiveSession()
+      ) {
+        await closeBooks(true);
+        await closeReaderWindowOrGoToLibrary(appService, router);
+        return;
+      }
+      if (
         isTauriAppPlatform() &&
         getCurrentWindow().label !== 'main' &&
         !ttsSessionManager.getActiveSession()

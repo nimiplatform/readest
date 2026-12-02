@@ -14,7 +14,7 @@ import {
   isTranslatorAvailable,
 } from '@/services/translators';
 import { isTranslationAvailable } from '@/services/translators/utils';
-import { DEFAULT_PROMPT_ID, isCustomTranslatorName } from '@/services/translators/custom';
+import { DEFAULT_PROMPT_ID } from '@/services/translators/custom';
 import { useCustomTranslatorStore } from '@/store/customTranslatorStore';
 import { getLocale } from '@/utils/misc';
 import { isCustomTranslatorAllowed } from '@/utils/access';
@@ -58,7 +58,6 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
   const [translationPromptId, setTranslationPromptId] = useState(
     viewSettings.translationPromptId ?? DEFAULT_PROMPT_ID,
   );
-  const customTranslators = useCustomTranslatorStore((s) => s.translators);
   const prompts = useCustomTranslatorStore((s) => s.prompts);
   const [showTranslateSource, setShowTranslateSource] = useState(viewSettings.showTranslateSource);
   const [ttsReadAloudText, setTtsReadAloudText] = useState(viewSettings.ttsReadAloudText);
@@ -184,10 +183,7 @@ const LangPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset 
   };
 
   // `customTranslators` makes the options re-render when the store hydrates.
-  const isLLMProvider =
-    hasPremium &&
-    isCustomTranslatorName(translationProvider) &&
-    customTranslators.some((t) => `custom:${t.id}` === translationProvider && t.type !== 'deepl');
+  const isLLMProvider = hasPremium;
 
   const getPromptOptions = () => [
     { value: DEFAULT_PROMPT_ID, label: _('Default') },

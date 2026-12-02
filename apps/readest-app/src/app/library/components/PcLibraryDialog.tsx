@@ -1,0 +1,155 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import Dialog from '@/components/Dialog';
+import { useTranslation } from '@/hooks/useTranslation';
+import { getReadestNimiScope } from '@/services/nimi/session';
+import {
+  getPcBooks,
+  LIBRARY_INTEGRATION,
+  readPcBook,
+  type PcBook,
+} from '@/services/nimi/library-integration';
+
+export default function PcLibraryDialog({
+  onClose,
+  onImport,
+}: {
+  onClose(): void;
+  onImport(file: File): Promise<void>;
+}) {
+  const _ = useTranslation();
+  const [scope] = useState(() => {
+    try {
+      return getReadestNimiScope();
+    } catch {
+      return null;
+    }
+  });
+  const transfer = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => transfer.current?.abort(), []);
+  const [targets, setTargets] = useState<Array<{ targetRef: string; displayName: string }>>([]);
+  const [selected, choose] = useState('');
+  const [books, setBooks] = useState<PcBook[]>([]);
+  const [busy, setBusy] = useState(true);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!scope) {
+      setError(_('Connect to Nimi Home to browse a PC library.'));
+      setBusy(false);
+      return;
+    }
+    let active = true;
+    void scope.client.integration
+      .listCatalog()
+      .then((all) => {
+        if (!active) return;
+        const rows = all.filter(
+          (row) =>
+            row.integrationId === LIBRARY_INTEGRATION &&
+            row.available &&
+            ['library.books.list', 'library.book.read'].every((op) =>
+              row.permittedOperations.includes(op),
+            ),
+        );
+        setTargets(rows);
+        if (rows.length === 1) choose(rows[0]!.targetRef);
+      })
+      .catch((e) => {
+        if (active) setError(String(e));
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [scope]);
+  useEffect(() => {
+    if (!selected || !scope) return;
+    let active = true;
+    setBooks([]);
+    setBusy(true);
+    setError('');
+    void getPcBooks(scope, selected)
+      .then((rows) => {
+        if (active) setBooks(rows);
+      })
+      .catch((e) => {
+        if (active) setError(String(e));
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [scope, selected]);
+  const importBook = async (book: PcBook) => {
+    if (!scope) return;
+    const current = new AbortController();
+    transfer.current = current;
+    const signal = AbortSignal.any([scope.signal, current.signal]);
+    setBusy(true);
+    setError('');
+    try {
+      const file = await readPcBook({ ...scope, signal }, selected, book);
+      signal.throwIfAborted();
+      await onImport(file);
+      onClose();
+    } catch (error) {
+      if (!current.signal.aborted) {
+        setError(String(error));
+        setBusy(false);
+      }
+    }
+  };
+  return (
+    <Dialog isOpen onClose={onClose} title={_('From PC library')}>
+      <div className='flex flex-col gap-3 pb-4'>
+        <p>{_('Import a copy of a book from Readest on your PC.')}</p>
+        {!!targets.length && (
+          <select
+            className='select eink-bordered'
+            aria-label={_('PC library')}
+            value={selected}
+            disabled={busy}
+            onChange={(event) => choose(event.target.value)}
+          >
+            <option value=''>{_('Choose a library')}</option>
+            {targets.map((target) => (
+              <option key={target.targetRef} value={target.targetRef}>
+                {target.displayName}
+              </option>
+            ))}
+          </select>
+        )}
+        {busy && <p role='status'>{_('Loading…')}</p>}
+        {error && <p role='alert'>{error}</p>}
+        {!busy && !error && !targets.length && (
+          <p>
+            {_(
+              'Open Readest on your PC and allow this browser to list and read books in Nimi Home.',
+            )}
+          </p>
+        )}
+        {!busy && !error && selected && !books.length && (
+          <p>{_('No local books in this library.')}</p>
+        )}
+        <ul className='max-h-72 overflow-y-auto'>
+          {books.map((book) => (
+            <li key={book.hash}>
+              <button
+                className='btn btn-ghost w-full justify-start'
+                disabled={busy}
+                onClick={() => void importBook(book)}
+              >
+                {book.title}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Dialog>
+  );
+}

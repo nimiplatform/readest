@@ -16,16 +16,16 @@ vi.mock('ai', async (importOriginal) => {
   return {
     ...actual,
     streamText: streamTextMock,
-    stepCountIs: stepCountIsMock,
+    isStepCount: stepCountIsMock,
   };
 });
 
 // Provider must return a model object that streamText accepts. Since
 // streamText itself is mocked we can hand back any opaque sentinel.
 vi.mock('@/services/ai/providers', () => ({
-  getAIProvider: () => ({
-    getModel: () => ({ __mock: 'language-model' }),
-    getEmbeddingModel: () => ({ __mock: 'embedding-model' }),
+  getReadingModel: async (signal?: AbortSignal) => ({
+    model: 'test-model',
+    abortSignal: signal ?? new AbortController().signal,
   }),
 }));
 
@@ -61,12 +61,11 @@ function fakeReedy(overrides: FakeBackendOverrides = {}): RetrievalBackend {
 const baseSettings: AISettings = {
   ...DEFAULT_AI_SETTINGS,
   enabled: true,
-  provider: 'ollama',
   reedy: { enabled: true },
 };
 
-async function* asyncIter<T>(items: T[]): AsyncGenerator<T> {
-  for (const item of items) yield item;
+async function* textParts(parts: string[]) {
+  for (const text of parts) yield { type: 'text-delta', text };
 }
 
 interface RunCall {
@@ -93,7 +92,7 @@ beforeEach(() => {
     (args: RunCall) =>
       ({
         ...args,
-        textStream: asyncIter<string>([]),
+        fullStream: textParts([]),
       }) as unknown,
   );
 });

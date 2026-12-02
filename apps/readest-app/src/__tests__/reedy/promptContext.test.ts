@@ -23,8 +23,7 @@ function fakeModel(overrides: Partial<ChatModel> = {}): ChatModel {
     contextWindow: 8_192,
     reservedOutput: 1_024,
     supportsTools: true,
-    getLanguageModel: () =>
-      ({ __mock: 'lm' }) as unknown as ReturnType<ChatModel['getLanguageModel']>,
+    capture: async () => ({ model: 'test-model', abortSignal: new AbortController().signal }),
     ...overrides,
   };
 }

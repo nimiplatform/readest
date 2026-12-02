@@ -57,10 +57,10 @@ describe('MemoryService', () => {
       summary: 'avoids spoilers',
     });
     const tables = await svc.select(
-      "SELECT name FROM sqlite_master WHERE name='reedy_memory_embeddings'",
+      "SELECT name FROM sqlite_master WHERE name='reedy_memory_vectors'",
     );
     expect(tables).toHaveLength(1);
-    const embs = await svc.select('SELECT memory_id FROM reedy_memory_embeddings');
+    const embs = await svc.select('SELECT memory_id FROM reedy_memory_vectors');
     expect(embs).toHaveLength(1);
   });
 
@@ -95,7 +95,7 @@ describe('MemoryService', () => {
     expect(row?.summary).toBe('s');
     // No embedding row since the model was null.
     const tables = await svc.select(
-      "SELECT name FROM sqlite_master WHERE name='reedy_memory_embeddings'",
+      "SELECT name FROM sqlite_master WHERE name='reedy_memory_vectors'",
     );
     expect(tables).toHaveLength(0);
   });

@@ -1,0 +1,17 @@
+profile_role: developer-workflow-input
+build_profile_ref: electron-pnpm
+test_command: pnpm run test:app
+build_command: pnpm run build:electron:production
+targets:
+  macos-aarch64:
+    os: macos
+    arch: arm64
+    build_command: pnpm run build:electron:macos
+    payload_path: dist-electron-package/readest-darwin-arm64
+    runtime_entry: payload/readest.app/Contents/MacOS/readest
+  windows-x86_64:
+    os: windows
+    arch: x86_64
+    build_command: pnpm run build:electron:windows
+    payload_path: dist-electron-package/readest-win32-x64
+    runtime_entry: payload/readest.exe

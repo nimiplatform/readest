@@ -15,11 +15,8 @@ allowBuilds:
   sharp: true
   workerd: true
 
-onlyBuiltDependencies:
-  - sharp
-
 patchedDependencies:
-  '@ai-sdk/provider-utils@4.0.57': patches/@ai-sdk__provider-utils@4.0.57.patch
+  '@ai-sdk/provider-utils@5.0.80': patches/@ai-sdk__provider-utils@5.0.80.patch
   mdast-util-gfm-autolink-literal@2.0.1: patches/mdast-util-gfm-autolink-literal@2.0.1.patch
   deepmerge@4.3.1: patches/deepmerge@4.3.1.patch
   '@vercel/og@1.0.3': patches/@vercel__og@1.0.3.patch
@@ -39,7 +36,7 @@ overrides:
   glob: '>=14.0.2 <15'
   'minimatch@10': '11.0.3'
   jws: '>=4.0.1'
-  vite: '>=7.3.7 <8'
+  'vite@7': '>=7.3.7 <8'
   '@vitest/browser@4': '>=4.1.12 <5'
   '@vitest/mocker@4': '>=4.1.12 <5'
   esbuild: '>=0.28.1 <0.29'

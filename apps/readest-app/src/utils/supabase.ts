@@ -52,13 +52,39 @@ const proxyAuthFetch: typeof fetch = async (input, init) => {
   }
 };
 
-export const supabase = createClient(
-  supabaseUrl,
-  supabaseAnonKey,
-  READEST_CLOUD_HOSTS.includes(new URL(supabaseUrl).hostname)
-    ? { auth: { storageKey: 'sb-readest-auth-token' }, global: { fetch: proxyAuthFetch } }
-    : { global: { fetch: authFetch } },
-);
+const hostname = new URL(supabaseUrl).hostname;
+const readestCloud = READEST_CLOUD_HOSTS.includes(hostname);
+const storageKey = readestCloud
+  ? 'sb-readest-auth-token'
+  : `sb-${hostname.split('.')[0]}-auth-token`;
+
+export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+  auth: { storageKey },
+  global: { fetch: readestCloud ? proxyAuthFetch : authFetch },
+});
+
+// The SDK may be offline while refreshing at startup. Its persisted session
+// supplies the same account's offline plan and one startup recovery attempt.
+export function readCachedReadestSession() {
+  const stored = localStorage.getItem(storageKey);
+  if (!stored) return null;
+  try {
+    const session = JSON.parse(stored);
+    if (
+      typeof session?.user?.id !== 'string' ||
+      typeof session.access_token !== 'string' ||
+      typeof session.refresh_token !== 'string'
+    )
+      return null;
+    return {
+      userId: session.user.id as string,
+      accessToken: session.access_token as string,
+      refreshToken: session.refresh_token as string,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export const createSupabaseClient = (accessToken?: string) => {
   return createClient(supabaseUrl, supabaseAnonKey, {

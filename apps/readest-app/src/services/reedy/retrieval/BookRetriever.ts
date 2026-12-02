@@ -78,14 +78,6 @@ export class BookRetriever {
       // Indexed but zero chunks — same shape as empty_index.
       return { passages: [], status: 'empty_index' };
     }
-    if (meta.embeddingModel !== args.activeEmbeddingModel.id) {
-      return {
-        passages: [],
-        status: 'stale_index',
-        reason: `${args.activeEmbeddingModel.id} is selected but this book was indexed with ${meta.embeddingModel}; re-index required`,
-      };
-    }
-
     const timeoutMs = args.embeddingTimeoutMs ?? DEFAULT_EMBEDDING_TIMEOUT_MS;
     const { embedding, degraded, reason } = await embedQueryWithTimeout(
       args.activeEmbeddingModel,
@@ -93,13 +85,21 @@ export class BookRetriever {
       timeoutMs,
     );
 
+    if (embedding && meta.embeddingModel !== args.activeEmbeddingModel.id) {
+      return {
+        passages: [],
+        status: 'stale_index',
+        reason: `${args.activeEmbeddingModel.id} is selected but this book was indexed with ${meta.embeddingModel}; re-index required`,
+      };
+    }
+
     const scored = await this.reedy.hybridSearch({
       bookHash: args.bookHash,
       queryText: args.query,
       // When the embedding times out we fall back to FTS-only by passing a
       // zero vector — vector_distance_cos will produce uniform distances and
       // contribute nothing useful to the RRF; FTS still ranks meaningfully.
-      queryEmbedding: embedding ?? new Array(args.activeEmbeddingModel.dim).fill(0),
+      queryEmbedding: embedding ?? new Array(meta.embeddingDim).fill(0),
       k: args.k,
       spoilerBoundPosition: args.spoilerBoundPosition,
     });
@@ -131,7 +131,10 @@ async function embedQueryWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const result = await model.embed([query], { signal: controller.signal });
+    const result = await model.embed([query], {
+      signal: controller.signal,
+      purpose: 'retrieval-query',
+    });
     const v = result[0];
     if (!v || v.length !== model.dim) {
       return {

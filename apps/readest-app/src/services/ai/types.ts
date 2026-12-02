@@ -1,39 +1,5 @@
-import type { LanguageModel, EmbeddingModel } from 'ai';
-
-export type AIProviderName = 'ollama' | 'ai-gateway' | 'openrouter';
-
-export interface AIProvider {
-  id: AIProviderName;
-  name: string;
-  requiresAuth: boolean;
-
-  getModel(): LanguageModel;
-  getEmbeddingModel(): EmbeddingModel;
-
-  isAvailable(): Promise<boolean>;
-  healthCheck(): Promise<boolean>;
-}
-
 export interface AISettings {
   enabled: boolean;
-  provider: AIProviderName;
-
-  ollamaBaseUrl: string;
-  ollamaModel: string;
-  ollamaEmbeddingModel: string;
-
-  aiGatewayApiKey?: string;
-  aiGatewayModel?: string;
-  aiGatewayCustomModel?: string;
-  aiGatewayEmbeddingModel?: string;
-
-  // OpenAI-compatible provider (OpenRouter, Together, Groq, vLLM, ...).
-  // Default base URL is OpenRouter's, but any compatible endpoint works.
-  openrouterApiKey?: string;
-  openrouterBaseUrl?: string;
-  openrouterModel?: string;
-  openrouterEmbeddingModel?: string;
-
   spoilerProtection: boolean;
   maxContextChunks: number;
   indexingMode: 'on-demand' | 'background';

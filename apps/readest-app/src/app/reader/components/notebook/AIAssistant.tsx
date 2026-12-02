@@ -27,7 +27,7 @@ import {
 import type { EmbeddingProgress, AISettings, AIMessage } from '@/services/ai/types';
 import type { RetrievedChunk } from '@/services/reedy/retrieval/BookRetriever';
 import { useEnv } from '@/context/EnvContext';
-import { isTauriAppPlatform } from '@/services/environment';
+import { supportsReedy } from '@/services/reedy/models/availability';
 import type { AppService } from '@/types/system';
 import { ReedyAssistant } from '@/services/reedy/ui/ReedyAssistant';
 import type { ReadingContextSnapshot } from '@/services/reedy/tools/builtins/types';
@@ -299,7 +299,7 @@ const AIAssistant = ({ bookKey }: AIAssistantProps) => {
     settings?.aiSettings?.reedy?.enabled === true &&
     reedyRuntime === 'agent' &&
     !!appService &&
-    isTauriAppPlatform() &&
+    supportsReedy() &&
     !!bookData?.bookDoc;
 
   if (useAgentRuntime) return <ReedyAgentAssistantBridge bookKey={bookKey} />;
@@ -320,6 +320,7 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   const [isIndexing, setIsIndexing] = useState(false);
   const [indexProgress, setIndexProgress] = useState<EmbeddingProgress | null>(null);
   const [indexed, setIndexed] = useState(false);
+  const [indexIssue, setIndexIssue] = useState<string>();
   const [currentTurnId, setCurrentTurnId] = useState<string | null>(null);
 
   const bookHash = bookKey.split('-')[0] || '';
@@ -333,42 +334,60 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   // enabled; legacy IDB otherwise).
   const sourceStore = useMemo(() => new ReedySourceStore(), []);
   const backend = useMemo<RetrievalBackend | null>(() => {
-    if (!aiSettings) return null;
+    if (!aiSettings?.enabled) return null;
     const legacy = new LegacyIdbBackend(aiSettings);
     const reedy: RetrievalBackend | null =
-      appService && isTauriAppPlatform()
+      aiSettings.reedy?.enabled && appService && supportsReedy()
         ? new ReedyBackend(appService as AppService, aiSettings)
         : null;
-    return selectBackend({ settings: aiSettings, isTauri: isTauriAppPlatform(), legacy, reedy });
+    return selectBackend({ settings: aiSettings, isTauri: supportsReedy(), legacy, reedy });
   }, [aiSettings, appService]);
 
   // check if book is indexed on mount
   useEffect(() => {
-    if (bookHash && backend) {
-      backend.isIndexed(bookHash).then((result) => {
-        setIndexed(result);
-        setIsLoading(false);
-      });
-    } else if (!backend) {
+    let active = true;
+    setIndexIssue(undefined);
+    if (!bookHash || !backend) {
       setIsLoading(false);
-    } else {
-      setIsLoading(false);
+      return;
     }
+    setIsLoading(true);
+    void backend
+      .isIndexed(bookHash)
+      .then(
+        (result) => {
+          if (active) setIndexed(result);
+        },
+        (error: unknown) => {
+          if (active) setIndexIssue(error instanceof Error ? error.message : String(error));
+        },
+      )
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [bookHash, backend]);
 
   const handleIndex = useCallback(async () => {
     if (!bookData?.bookDoc || !aiSettings || !backend) return;
     setIsIndexing(true);
+    setIndexIssue(undefined);
     try {
       await backend.indexBook(bookData.bookDoc, bookHash, { onProgress: setIndexProgress });
-      setIndexed(true);
+      const ready = await backend.isIndexed(bookHash);
+      setIndexed(ready);
+      if (!ready) setIndexIssue(_('No indexable text was found in this book.'));
     } catch (e) {
-      aiLogger.rag.indexError(bookHash, (e as Error).message);
+      const message = e instanceof Error ? e.message : String(e);
+      setIndexIssue(message);
+      aiLogger.rag.indexError(bookHash, message);
     } finally {
       setIsIndexing(false);
       setIndexProgress(null);
     }
-  }, [bookData?.bookDoc, bookHash, aiSettings]);
+  }, [bookData?.bookDoc, bookHash, aiSettings, backend, _]);
 
   const handleResetIndex = useCallback(async () => {
     if (!appService || !backend) return;
@@ -418,6 +437,11 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
             {_('Enable AI search and chat for this book')}
           </p>
         </div>
+        {indexIssue && (
+          <p role='alert' className='text-error text-xs'>
+            {indexIssue}
+          </p>
+        )}
         <Button onClick={handleIndex} size='sm' className='h-8 text-xs'>
           <BookOpenIcon className='mr-1.5 size-3.5' />
           {_('Start Indexing')}

@@ -73,8 +73,9 @@ function createMockCanvas() {
 }
 
 // Patch document.createElement for canvas
-const originalCreateElement = document.createElement.bind(document);
-vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+const htmlDocument: { createElement(tag: string): HTMLElement } = document;
+const originalCreateElement = htmlDocument.createElement.bind(document);
+vi.spyOn(htmlDocument, 'createElement').mockImplementation((tag: string) => {
   if (tag === 'canvas') {
     return createMockCanvas() as unknown as HTMLElement;
   }
@@ -111,7 +112,7 @@ beforeEach(() => {
   mockFetchResponse.statusText = 'OK';
   mockFetchResponse.blob.mockResolvedValue(new Blob(['fake-image-data'], { type: 'image/jpeg' }));
   // Re-apply document.createElement mock (restoreAllMocks clears it)
-  vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+  vi.spyOn(htmlDocument, 'createElement').mockImplementation((tag: string) => {
     if (tag === 'canvas') {
       return createMockCanvas() as unknown as HTMLElement;
     }

@@ -7,8 +7,10 @@ import type { AISettings } from '@/services/ai/types';
 import { AgentRuntime } from '../runtime/AgentRuntime';
 import { BookIndexer } from '../retrieval/BookIndexer';
 import { BookRetriever } from '../retrieval/BookRetriever';
-import { ReedyDb } from '../db/ReedyDb';
-import { createReedyModels } from '../models/registry';
+import type { ReedyDb } from '../db/ReedyDb';
+import { openReedyStorage } from '../db/openReedyStorage';
+import { getReadestNimiScope } from '@/services/nimi/session';
+import { createReedyEmbeddingModel, createReedyModels } from '../models/registry';
 import { ToolRegistry } from '../tools/ToolRegistry';
 import {
   createAddCitationTool,
@@ -74,7 +76,7 @@ export function ReedyAssistant({
   userId = 'local',
   onNavigateToCfi,
 }: ReedyAssistantProps) {
-  const models = useMemo(() => createReedyModels(aiSettings), [aiSettings]);
+  const models = useMemo(() => createReedyModels(), []);
 
   // Lazily open reedy.db on first mount. The promise resolves once and
   // we share the same ReedyDb + Indexer + Retriever + MemoryService +
@@ -91,20 +93,18 @@ export function ReedyAssistant({
   const [availableSkills, setAvailableSkills] = useState<Skill[]>([]);
   useEffect(() => {
     let alive = true;
-    void appService
-      .openDatabase('reedy', 'reedy.db', 'Data', { experimental: ['index_method'] })
-      .then(async (svc) => {
+    void openReedyStorage(appService)
+      .then(async ({ connection, reedy: db, indexer, retriever }) => {
         if (!alive) return;
-        const db = new ReedyDb(svc);
-        const skills = new SkillRegistry(svc);
+        const skills = new SkillRegistry(connection);
         await skills.init();
         const memory = new MemoryService(db, models.embedding);
         const enabledSkills = await skills.listEnabled();
         if (!alive) return;
         setReedy({
           db,
-          indexer: new BookIndexer(db),
-          retriever: new BookRetriever(db),
+          indexer,
+          retriever,
           memory,
           skills,
         });
@@ -293,7 +293,8 @@ export function ReedyAssistant({
     if (!reedy) return;
     setIndexingPhase('indexing');
     try {
-      await reedy.indexer.indexBook(bookDoc, bookHash, models.embedding, {
+      await reedy.indexer.indexBook(bookDoc, bookHash, createReedyEmbeddingModel(), {
+        signal: getReadestNimiScope().signal,
         onProgress: (e) => {
           if (e.phase === 'embedding' && e.total > 0) {
             setIndexProgress({
@@ -318,7 +319,7 @@ export function ReedyAssistant({
     } finally {
       setIndexProgress(null);
     }
-  }, [reedy, bookDoc, bookHash, models.embedding]);
+  }, [reedy, bookDoc, bookHash]);
 
   const handleSend = useCallback(
     (text: string) => {

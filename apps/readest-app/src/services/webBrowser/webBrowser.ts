@@ -31,6 +31,7 @@ export interface WebBrowserStatus {
 }
 
 export interface WebBrowserResult {
+  file?: File;
   openBookHash?: string;
   /** Rendered page at the moment the user chooses Clip Page. */
   page?: WebBrowserPage;
@@ -47,6 +48,34 @@ export async function openWebBrowser(
   url: string,
   options: WebBrowserOptions,
 ): Promise<WebBrowserResult> {
+  if (process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop') {
+    const { invokeShell } = await import('@nimiplatform/kit/shell/renderer/bridge');
+    const result = await invokeShell<
+      WebBrowserResult & { download?: { id: string; name: string } }
+    >('readest.browser.open', {
+      url,
+      clipLabel: options.labels.clipPage,
+      extensions: SUPPORTED_BOOK_EXTS,
+    });
+    if (!result.download) return result;
+    const { id, name } = result.download;
+    const chunks: ArrayBuffer[] = [];
+    let offset = 0;
+    try {
+      for (;;) {
+        const { bytes, end } = await invokeShell<{ bytes: string; end: boolean }>(
+          'readest.browser.download.read',
+          { id, offset },
+        );
+        const chunk = Uint8Array.from(atob(bytes), (char) => char.charCodeAt(0));
+        chunks.push(chunk.buffer);
+        offset += chunk.byteLength;
+        if (end) return { file: new File(chunks, name) };
+      }
+    } finally {
+      await invokeShell('readest.browser.download.close', { id });
+    }
+  }
   const result = await invoke<WebBrowserResult | null>('open_web_browser', { url, options });
   return result ?? {};
 }

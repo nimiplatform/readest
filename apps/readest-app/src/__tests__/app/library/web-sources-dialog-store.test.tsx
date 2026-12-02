@@ -30,7 +30,7 @@ describe('WebSourcesDialog with the real settings store', () => {
   it('renders when settings.webSources is undefined', () => {
     useSettingsStore.setState({ settings: {} as SystemSettings });
     expect(() =>
-      render(<WebSourcesDialog isOpen onClose={() => {}} onClip={vi.fn()} />),
+      render(<WebSourcesDialog isOpen onDownload={vi.fn()} onClose={() => {}} onClip={vi.fn()} />),
     ).not.toThrow();
     expect(screen.getByRole('button', { name: 'Add Source' })).toBeTruthy();
     // A store update unrelated to sources must not re-trigger a loop either.

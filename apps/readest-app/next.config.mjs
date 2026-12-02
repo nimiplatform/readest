@@ -9,12 +9,14 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = process.env['NODE_ENV'] === 'development';
 const appPlatform = process.env['NEXT_PUBLIC_APP_PLATFORM'];
 
-if (isDev) {
+const nimiCarrier = process.env.NEXT_PUBLIC_NIMI_CARRIER;
+
+if (isDev && !nimiCarrier) {
   const { initOpenNextCloudflareForDev } = await import('@opennextjs/cloudflare');
   initOpenNextCloudflareForDev();
 }
 
-const exportOutput = appPlatform !== 'web' && !isDev;
+const exportOutput = (appPlatform !== 'web' || Boolean(nimiCarrier)) && !isDev;
 // Opt-in standalone output, set only by the Docker production build
 // (Dockerfile). Every other path keeps the original behavior: Tauri `export`,
 // local `build-web` (output undefined), dev, and the Cloudflare/OpenNext
@@ -28,11 +30,12 @@ const nextConfig = {
   // The Docker production image opts into a self-contained `.next/standalone`
   // tree (see Dockerfile) so it can ship only the traced runtime; all other
   // web builds fall back to the default server output.
+  ...(nimiCarrier && isDev ? { distDir: '.next-nimi-' + nimiCarrier } : {}),
   output: exportOutput ? 'export' : standaloneOutput ? 'standalone' : undefined,
   // Emit browser source maps for the Tauri export build so Sentry can
   // symbolicate crashes. `scripts/upload-sourcemaps.mjs` uploads them after the
   // build and strips the .map files, so they never ship inside the app bundle.
-  productionBrowserSourceMaps: exportOutput,
+  productionBrowserSourceMaps: exportOutput && !nimiCarrier,
   // Monorepo: trace from the repo root so workspace packages land in the
   // standalone tree. Only relevant to — and only set for — the Docker build.
   outputFileTracingRoot: standaloneOutput ? path.join(__dirname, '../../') : undefined,
@@ -74,11 +77,21 @@ const nextConfig = {
     proxyClientMaxBodySize: standaloneOutput ? 1024 * 1024 * 1024 : 32 * 1024 * 1024,
   },
   // Configure assetPrefix or else the server won't properly resolve your assets.
-  assetPrefix: '',
+  assetPrefix: process.env.NIMI_READER_ASSET_PREFIX || '',
   reactStrictMode: true,
   serverExternalPackages: ['isows'],
   allowedDevOrigins: ['192.168.2.120'],
-  webpack: (config, { isServer }) => {
+  webpack: (config, { isServer, webpack }) => {
+    if (nimiCarrier && !isServer) {
+      config.module.rules.push({
+        test: /(?:[\\/]@zip\.js[\\/]zip\.js[\\/]lib[\\/]zip-core-base\.js|[\\/]pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.min\.mjs)$/,
+        enforce: 'pre',
+        use: path.join(__dirname, 'scripts/reader-browser-url.cjs'),
+      });
+    }
+    if (nimiCarrier === 'web') {
+      config.plugins.push(new webpack.DefinePlugin({ __NIMI_APP_WEB_CONFIG__: process.env.NIMI_READER_WEB_CONFIG }));
+    }
     config.resolve.alias = {
       ...config.resolve.alias,
       nunjucks: 'nunjucks/browser/nunjucks.js',
@@ -181,7 +194,7 @@ const nextConfig = {
   },
 };
 
-const pwaDisabled = isDev || appPlatform !== 'web';
+const pwaDisabled = isDev || Boolean(nimiCarrier) || appPlatform !== 'web';
 
 const withPWA = pwaDisabled
   ? (config) => config

@@ -1,4 +1,4 @@
-import type { Session, User } from '@supabase/supabase-js';
+import type { User } from '@supabase/supabase-js';
 import { supabase } from '@/utils/supabase';
 import { checkSignInDeviceLimit } from '@/libs/syncDevices';
 
@@ -46,13 +46,6 @@ export function parseOAuthCallbackUrl(url: string): OAuthCallbackParams {
   };
 }
 
-// AuthProvider stores nothing for a new sign-in whose device check failed, and
-// an offline launch restores the sign-in from this key. It comes from the SDK's
-// session: setSession refreshes an expired link, which spends its refresh token.
-const keepRefreshToken = (session: Session | null) => {
-  if (session) localStorage.setItem('refresh_token', session.refresh_token);
-};
-
 export function handleAuthCallback({
   accessToken,
   refreshToken,
@@ -78,7 +71,6 @@ export function handleAuthCallback({
       }
       if (data.session) {
         login(data.session.access_token, data.session.user);
-        keepRefreshToken(data.session);
       }
       navigate('/library');
       return;
@@ -104,9 +96,6 @@ export function handleAuthCallback({
         return;
       }
       login(accessToken, user);
-      // Another link may have replaced the SDK's session meanwhile.
-      const { session } = (await supabase.auth.getSession()).data;
-      if (session?.user.id === user.id) keepRefreshToken(session);
       if (type === 'recovery') {
         navigate('/auth/recovery');
         return;

@@ -1,3 +1,4 @@
+import { isNimiDesktop } from '@/services/localsend/platform';
 // Per-device LocalSend preferences, stored in localStorage (not synced
 // across devices): each device opts into being a LocalSend peer on its own.
 
@@ -13,7 +14,7 @@ const ALIAS_KEY = 'readest-localsend-alias';
 export const DEFAULT_ALIAS_NAMED_KEY = _("{{name}}'s Readest");
 
 /**
- * Whether this device runs the LocalSend service. Defaults to true.
+ * Nimi Desktop starts Nearby BookDrop after an explicit opt-in. The upstream native Apps default to on.
  *
  * Starting the service joins a multicast group and binds a LAN listener, so
  * the first launch spends the iOS Local Network permission prompt (and the
@@ -24,9 +25,10 @@ export const DEFAULT_ALIAS_NAMED_KEY = _("{{name}}'s Readest");
  */
 export function isLocalSendEnabled(): boolean {
   try {
-    return localStorage.getItem(ENABLED_KEY) !== 'false';
+    const enabled = localStorage.getItem(ENABLED_KEY);
+    return isNimiDesktop() ? enabled === 'true' : enabled !== 'false';
   } catch {
-    return true;
+    return !isNimiDesktop();
   }
 }
 

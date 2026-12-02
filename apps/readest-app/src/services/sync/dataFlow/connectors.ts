@@ -3,6 +3,7 @@ import type { ABSServer } from '@/types/audiobookshelf';
 import type { OPDSCatalog } from '@/types/opds';
 import type { KOSyncStrategy, SystemSettings } from '@/types/settings';
 import type { UserPlan } from '@/types/quota';
+import { hasLocalSend } from '@/services/localsend/platform';
 import { getAPIBaseUrl, isTauriAppPlatform } from '@/services/environment';
 import { createAbsClient } from '@/services/audiobookshelf/createClient';
 import { BookOrbitClient } from '@/services/bookorbit/BookOrbitClient';
@@ -270,7 +271,7 @@ const contentConnectors = (ctx: ConnectorContext): FlowConnector[] => {
       },
     });
   }
-  if (isTauriAppPlatform() && isLocalSendEnabled()) {
+  if (hasLocalSend() && isLocalSendEnabled()) {
     connectors.push({
       id: 'localsend',
       title: _('Nearby BookDrop'),

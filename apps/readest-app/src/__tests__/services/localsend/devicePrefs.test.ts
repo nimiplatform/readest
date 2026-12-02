@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   getLocalSendAlias,
   isLocalSendEnabled,
@@ -12,6 +12,19 @@ const ENABLED_KEY = 'readest-localsend-enabled';
 describe('Nearby BookDrop enable preference', () => {
   beforeEach(() => {
     localStorage.clear();
+  });
+
+  it('joins the network on Nimi Desktop only after the reader opts in', () => {
+    vi.stubEnv('NEXT_PUBLIC_NIMI_CARRIER', 'desktop');
+    try {
+      expect(isLocalSendEnabled()).toBe(false);
+      setLocalSendEnabled(true);
+      expect(isLocalSendEnabled()).toBe(true);
+      setLocalSendEnabled(false);
+      expect(isLocalSendEnabled()).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('is on until the user turns it off', () => {

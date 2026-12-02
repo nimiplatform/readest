@@ -1,7 +1,7 @@
 {
   "name": "@readest/monorepo",
   "private": true,
-  "repository": "readest/readest",
+  "repository": "nimiplatform/readest",
   "scripts": {
     "test": "pnpm --filter @readest/readest-app test",
     "test:lua": "pnpm --filter @readest/readest-app test:lua",
@@ -16,19 +16,53 @@
     "worktree:new": "pnpm --filter @readest/readest-app worktree:new",
     "worktree:rm": "pnpm --filter @readest/readest-app worktree:rm",
     "format": "biome format --write .",
-    "format:check": "biome format ."
+    "format:check": "biome format .",
+    "postinstall": "install-electron --no",
+    "dev": "nimi-app dev --shell electron",
+    "dev:renderer": "node scripts/readest-renderer.mjs dev desktop",
+    "dev:web": "nimi-app dev --platform web",
+    "dev:web-renderer": "vite --config vite.web.config.ts",
+    "build:web:release": "vite build --config vite.web.config.ts --mode web-release",
+    "test:app": "pnpm --filter @readest/readest-app test --run",
+    "build:electron": "node scripts/build-localsend.mjs && tsc -p tsconfig.electron.json && node scripts/bundle-electron-preload.mjs",
+    "build:electron:production": "node scripts/readest-renderer.mjs production desktop",
+    "build:electron:macos": "node scripts/readest-renderer.mjs production desktop macos-aarch64",
+    "build:electron:windows": "node scripts/readest-renderer.mjs production desktop windows-x86_64",
+    "dev:shell": "nimi-app dev",
+    "dev:electron": "nimi-app dev --shell electron",
+    "sync": "nimi-app sync",
+    "pack": "nimi-app pack"
   },
-  "packageManager": "pnpm@11.1.1",
+  "packageManager": "pnpm@10.34.7",
   "devDependencies": {
     "@biomejs/biome": "^2.4.9",
+    "@electron/packager": "^20.3.0",
     "@sindresorhus/tsconfig": "^6.0.0",
+    "electron": "^45.4.1",
+    "esbuild": "^0.28.2",
     "husky": "^9.1.6",
     "lint-staged": "^16.2.7",
-    "typescript": "^5"
+    "pngjs": "^7.0.0",
+    "typescript": "^5",
+    "vite": "^8.3.8",
+    "yaml": "^2.9.1",
+    "@nimiplatform/app-tools": "0.16.0-rc.26",
+    "@nimiplatform/nimi-coding": "0.7.1"
   },
   "lint-staged": {
     "**/*.{js,jsx,ts,tsx,css,json}": [
       "biome format --write --no-errors-on-unmatched"
     ]
-  }
+  },
+  "dependencies": {
+    "react": "19.2.9",
+    "react-dom": "19.2.9",
+    "@nimiplatform/sdk": "0.24.0-rc.15",
+    "@nimiplatform/kit": "0.24.0-rc.26"
+  },
+  "version": "0.12.26",
+  "type": "module",
+  "main": "dist-electron/main.js",
+  "license": "AGPL-3.0-or-later",
+  "author": "Bilingify LLC and Readest contributors"
 }

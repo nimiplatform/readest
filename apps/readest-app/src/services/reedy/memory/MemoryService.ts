@@ -43,6 +43,7 @@ export class MemoryService {
         summary: args.summary,
         sourceMessageId: args.sourceMessageId,
         embedding,
+        spaceId: this.model.id,
       });
     }
     return this.reedy.upsertMemory({
@@ -62,8 +63,10 @@ export class MemoryService {
     recencyWeight?: number;
   }): Promise<ScoredMemoryRow[]> {
     if (args.query && args.query.trim().length > 0 && this.model) {
-      const [queryEmbedding] = await this.model.embed([args.query]);
+      const [queryEmbedding] = await this.model.embed([args.query], { purpose: 'retrieval-query' });
+      await this.reedy.ensureMemoryEmbeddingsTable(this.model.dim);
       return this.reedy.searchMemories({
+        spaceId: this.model.id,
         scope: args.scope,
         scopeKey: args.scopeKey,
         queryEmbedding,

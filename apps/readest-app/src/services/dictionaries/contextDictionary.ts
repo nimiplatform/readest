@@ -10,11 +10,7 @@ import type { CustomTranslator } from '@/types/translation';
 import { md5Fingerprint } from '@/utils/md5';
 import { renderPrompt } from '@/services/translators/custom/prompts';
 import { onDeviceInputChars, prepareOnDevice } from '@/services/translators/custom/onDevice';
-import {
-  generateChatText,
-  loadSDK,
-  stripReasoning,
-} from '@/services/translators/custom/openaiCompatible';
+import { generateChatText, loadSDK, stripReasoning } from '@/services/translators/custom/nimi';
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const MAX_CACHE_ENTRIES = 100;
@@ -218,7 +214,7 @@ export const lookupInContext = async (
   signal.addEventListener('abort', abort, { once: true });
   let shown = false;
   try {
-    const [{ parsePartialJson }] = await loadSDK();
+    const { parsePartialJson } = await loadSDK();
     const text = await generateChatText(translator, {
       system,
       prompt,

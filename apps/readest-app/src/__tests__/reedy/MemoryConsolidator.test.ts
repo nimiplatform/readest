@@ -38,8 +38,7 @@ function fakeChatModel(): ChatModel {
     contextWindow: 8_192,
     reservedOutput: 1_024,
     supportsTools: false,
-    getLanguageModel: () =>
-      ({ __mock: 'lm' }) as unknown as ReturnType<ChatModel['getLanguageModel']>,
+    capture: async () => ({ model: 'test-model', abortSignal: new AbortController().signal }),
   };
 }
 

@@ -76,6 +76,7 @@ vi.mock('@/services/biometric', () => ({
   isBiometricSupported: () => false,
 }));
 vi.mock('@/utils/window', () => ({
+  supportsReaderWindows: () => false,
   canToggleFullScreen: () => false,
   tauriHandleSetAlwaysOnTop: vi.fn(),
   toggleFullScreen: vi.fn(),

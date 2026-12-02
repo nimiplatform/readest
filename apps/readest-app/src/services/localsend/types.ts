@@ -79,6 +79,8 @@ export interface SendEnd {
 }
 
 export interface SendFileInput {
+  /** Hosted renderer files are staged by the desktop host for transfer. */
+  file?: File;
   path: string;
   fileName: string;
   mimeType: string;

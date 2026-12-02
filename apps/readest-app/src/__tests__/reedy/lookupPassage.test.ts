@@ -42,6 +42,7 @@ async function runExecute(
 ): Promise<LookupToolResult> {
   if (!tool.execute) throw new Error('tool execute missing');
   return tool.execute(input as { query: string; topK: number }, {
+    context: {},
     toolCallId: 'tc1',
     messages: [],
   }) as Promise<LookupToolResult>;

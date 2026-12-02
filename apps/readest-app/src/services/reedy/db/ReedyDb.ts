@@ -272,7 +272,7 @@ export class ReedyDb {
       // Drop embeddings tables so a future ensure*EmbeddingsTable(newDim)
       // is free to recreate them with a different vector32 width.
       await this.db.execute('DROP TABLE IF EXISTS reedy_book_chunk_embeddings');
-      await this.db.execute('DROP TABLE IF EXISTS reedy_memory_embeddings');
+      await this.db.execute('DROP TABLE IF EXISTS reedy_memory_vectors');
       await this.db.execute('DELETE FROM reedy_book_chunks');
       await this.db.execute('DELETE FROM reedy_memory');
     });
@@ -283,7 +283,7 @@ export class ReedyDb {
   // ---------------------------------------------------------------------------
 
   /**
-   * Lazy-create reedy_memory_embeddings the same way the chunk embeddings
+   * Lazy-create reedy_memory_vectors the same way the chunk embeddings
    * table is created — vector32(<dim>) lives on a sibling row keyed on
    * memory_id, with ON DELETE CASCADE so deleting a memory row also drops
    * its vector. Same dim-mismatch contract as ensureEmbeddingsTable.
@@ -294,12 +294,13 @@ export class ReedyDb {
     }
     await this.enqueue(async () => {
       const existing = await this.db.select<{ sql: string | null }>(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='reedy_memory_embeddings'",
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='reedy_memory_vectors'",
       );
       if (existing.length === 0) {
         await this.db.batch([
-          `CREATE TABLE reedy_memory_embeddings (
+          `CREATE TABLE reedy_memory_vectors (
              memory_id TEXT PRIMARY KEY REFERENCES reedy_memory(id) ON DELETE CASCADE,
+             space_id TEXT NOT NULL,
              embedding vector32(${dim})
            )`,
         ]);
@@ -319,7 +320,7 @@ export class ReedyDb {
   /**
    * Upsert one memory row by (scope, scope_key, key). Re-writing the same
    * key replaces the prior summary and bumps updated_at. When
-   * `args.embedding` is provided, the matching reedy_memory_embeddings row
+   * `args.embedding` is provided, the matching reedy_memory_vectors row
    * is also upserted — caller must have called ensureMemoryEmbeddingsTable
    * with the same dim already.
    */
@@ -329,7 +330,7 @@ export class ReedyDb {
       if (args.embedding.length === 0) {
         throw new Error('upsertMemory: empty embedding array');
       }
-      await this.upsertMemoryEmbedding(id, args.embedding);
+      await this.upsertMemoryEmbedding(id, args.embedding, args.spaceId ?? '');
     }
     const row = await this.getMemoryById(id);
     if (!row) throw new Error(`upsertMemory: row vanished after write (id=${id})`);
@@ -362,12 +363,16 @@ export class ReedyDb {
     });
   }
 
-  private async upsertMemoryEmbedding(memoryId: string, embedding: number[]): Promise<void> {
+  private async upsertMemoryEmbedding(
+    memoryId: string,
+    embedding: number[],
+    spaceId: string,
+  ): Promise<void> {
     await this.enqueue(() =>
       this.db.batch([
-        `INSERT INTO reedy_memory_embeddings (memory_id, embedding)
-           VALUES (${sqlQuote(memoryId)}, vector32(${sqlQuote(serializeVector(embedding))}))
-         ON CONFLICT(memory_id) DO UPDATE SET embedding = excluded.embedding`,
+        `INSERT INTO reedy_memory_vectors (memory_id, space_id, embedding)
+           VALUES (${sqlQuote(memoryId)}, ${sqlQuote(spaceId)}, vector32(${sqlQuote(serializeVector(embedding))}))
+         ON CONFLICT(memory_id) DO UPDATE SET space_id = excluded.space_id, embedding = excluded.embedding`,
       ]),
     );
   }
@@ -391,10 +396,10 @@ export class ReedyDb {
       // We can't rely on PRAGMA foreign_keys = ON in callers' connections,
       // so explicitly drop the embedding row first when the table exists.
       const hasEmbTable = await this.db.select<{ name: string }>(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='reedy_memory_embeddings'",
+        "SELECT name FROM sqlite_master WHERE type='table' AND name='reedy_memory_vectors'",
       );
       if (hasEmbTable.length > 0) {
-        await this.db.execute('DELETE FROM reedy_memory_embeddings WHERE memory_id = ?', [id]);
+        await this.db.execute('DELETE FROM reedy_memory_vectors WHERE memory_id = ?', [id]);
       }
       await this.db.execute('DELETE FROM reedy_memory WHERE id = ?', [id]);
       return true;
@@ -433,11 +438,17 @@ export class ReedyDb {
       const rows = await this.db.select<MemoryRowSql & { vector_distance: number }>(
         `SELECT m.*, vector_distance_cos(e.embedding, vector32(?)) AS vector_distance
            FROM reedy_memory m
-           JOIN reedy_memory_embeddings e ON e.memory_id = m.id
-          WHERE m.scope = ? AND m.scope_key = ?
+           JOIN reedy_memory_vectors e ON e.memory_id = m.id
+          WHERE m.scope = ? AND m.scope_key = ? AND e.space_id = ?
           ORDER BY vector_distance ASC
           LIMIT ?`,
-        [serializeVector(args.queryEmbedding), args.scope, args.scopeKey, fetchK],
+        [
+          serializeVector(args.queryEmbedding),
+          args.scope,
+          args.scopeKey,
+          args.spaceId ?? '',
+          fetchK,
+        ],
       );
       const maxAge = Math.max(1, ...rows.map((r) => Math.max(0, now - r.updated_at)));
       const scored = rows.map((r) => {

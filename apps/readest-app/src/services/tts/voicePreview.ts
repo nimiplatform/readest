@@ -1,14 +1,6 @@
-import { EdgeSpeechTTS } from '@/libs/edgeTTS';
-import { isTauriAppPlatform } from '@/services/environment';
 import { useSettingsStore } from '@/store/settingsStore';
-import type { CustomTTSService } from '@/types/customTTS';
-import { getAccessToken } from '@/utils/access';
 import { NativeTTSClient } from './NativeTTSClient';
-import {
-  CUSTOM_TTS_PROVIDER_ID,
-  OpenAICompatibleSpeechProvider,
-} from './providers/openaiCompatible';
-import { fetchReadestVoicePreview } from './providers/readest';
+import { NimiSpeechProvider } from './providers/nimi';
 import { asTTSController, ttsSessionManager } from './TTSSessionManager';
 
 // Voice previews: a short passage spoken by one voice, straight from its
@@ -27,17 +19,10 @@ export interface VoicePreview {
 }
 
 export const READEST_TTS_ENGINE = 'readest-tts';
-const EDGE_TTS_ENGINE = 'edge-tts';
 const WEB_SPEECH_ENGINE = 'web-speech';
 const NATIVE_TTS_ENGINE = 'native-tts';
 
-const PREVIEW_ENGINES = new Set([
-  EDGE_TTS_ENGINE,
-  READEST_TTS_ENGINE,
-  CUSTOM_TTS_PROVIDER_ID,
-  WEB_SPEECH_ENGINE,
-  NATIVE_TTS_ENGINE,
-]);
+const PREVIEW_ENGINES = new Set(['nimi-tts', WEB_SPEECH_ENGINE, NATIVE_TTS_ENGINE]);
 
 // Recorded narration has no voice to preview: it is the book's own audio.
 export const canPreviewEngine = (engine: string | undefined): boolean =>
@@ -126,19 +111,6 @@ const playAudio = (data: ArrayBuffer, rate: number, signal: AbortSignal, onStart
     });
   });
 
-// The free wss transport is blocked on some networks; signed-in web readers
-// fall back to the proxy route, as reading does (EdgeTTSClient.init).
-const synthesizeEdge = async ({ voiceId, lang, text }: VoicePreview) => {
-  const payload = { lang, text, voice: voiceId, rate: 1, pitch: 1 };
-  try {
-    return (await new EdgeSpeechTTS('wss').createAudioData(payload)).data;
-  } catch (error) {
-    if (isTauriAppPlatform()) throw error;
-    if (!(await getAccessToken())) throw new Error('NOT_AUTHENTICATED');
-    return (await new EdgeSpeechTTS('https').createAudioData(payload)).data;
-  }
-};
-
 // Held while speaking: Chrome may collect an utterance mid-speech and never
 // fire its end.
 let utterance: SpeechSynthesisUtterance | null = null;
@@ -146,9 +118,12 @@ let utterance: SpeechSynthesisUtterance | null = null;
 const speakWebSpeech = ({ voiceId, lang, text }: VoicePreview, rate: number, signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     const synth = window.speechSynthesis;
-    const voice = synth.getVoices().find((v) => (v.voiceURI || v.name) === voiceId);
+    const voice = synth
+      .getVoices()
+      .find((v) => v.localService && (v.voiceURI || v.name) === voiceId);
     const current = new SpeechSynthesisUtterance(text);
-    if (voice) current.voice = voice;
+    if (!voice) throw new Error('No local system voice is available.');
+    current.voice = voice;
     current.lang = voice?.lang ?? lang;
     current.rate = rate;
     const onAbort = () => synth.cancel();
@@ -184,10 +159,7 @@ export const getNativeClient = (): NativeTTSClient => {
 export const playVoicePreview = async (
   preview: VoicePreview,
   signal: AbortSignal,
-  {
-    onStart = () => {},
-    customServices = () => [],
-  }: { onStart?: () => void; customServices?: () => CustomTTSService[] } = {},
+  { onStart = () => {} }: { onStart?: () => void } = {},
 ): Promise<void> => {
   const { engine, voiceId, lang, text } = preview;
   const rate = getPlayerRate();
@@ -199,17 +171,12 @@ export const playVoicePreview = async (
     onStart();
     return getNativeClient().preview(voiceId, text, lang, rate, signal);
   }
-  let data: ArrayBuffer;
-  if (engine === EDGE_TTS_ENGINE) {
-    data = await synthesizeEdge(preview);
-  } else if (engine === READEST_TTS_ENGINE) {
-    data = await fetchReadestVoicePreview({ text, voice: voiceId, lang }, signal);
-  } else if (engine === CUSTOM_TTS_PROVIDER_ID) {
-    const provider = new OpenAICompatibleSpeechProvider(customServices, async () => true);
-    data = (await provider.synthesize({ lang, text, voice: voiceId, pitch: 1 }, signal)).audio;
-  } else {
-    throw new Error(`No preview for ${engine}`);
-  }
+  const provider = new NimiSpeechProvider();
+  if (engine !== provider.id) throw new Error(`No preview for ${engine}`);
+  const { audio: data } = await provider.synthesize(
+    { lang, text, voice: voiceId, pitch: 1 },
+    signal,
+  );
   if (signal.aborted) return;
   await playAudio(data, rate, signal, onStart);
 };

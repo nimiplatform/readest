@@ -1,0 +1,52 @@
+diff --git a/dist/experimental-decision/index.js b/dist/experimental-decision/index.js
+index bbdc47283a80d8756bd3f06633d38ac52dc7fe49..f96be6cd844caaa2ef81f442e585c71da3f6a0f9 100644
+--- a/dist/experimental-decision/index.js
++++ b/dist/experimental-decision/index.js
+@@ -494,7 +494,7 @@ function stringifyRegExpWithFlags(regex, refs) {
+ 		}
+ 		if (flags.m) {
+ 			if (source[i] === "^") {
+-				pattern += `(^|(?<=[\r\n]))`;
++				pattern += `(^|[\r\n])`;
+ 				continue;
+ 			} else if (source[i] === "$") {
+ 				pattern += `($|(?=[\r\n]))`;
+diff --git a/dist/experimental-evaluation/index.js b/dist/experimental-evaluation/index.js
+index 4e56c5e79aa999a78a847b12ce44b5ca231e3383..1869cc013d87af723bdd7ee6f9d467e573b0f3c0 100644
+--- a/dist/experimental-evaluation/index.js
++++ b/dist/experimental-evaluation/index.js
+@@ -494,7 +494,7 @@ function stringifyRegExpWithFlags(regex, refs) {
+ 		}
+ 		if (flags.m) {
+ 			if (source[i] === "^") {
+-				pattern += `(^|(?<=[\r\n]))`;
++				pattern += `(^|[\r\n])`;
+ 				continue;
+ 			} else if (source[i] === "$") {
+ 				pattern += `($|(?=[\r\n]))`;
+diff --git a/dist/index.js b/dist/index.js
+index 314b89800ba8b97c6eb5886cd24e16806f2383a0..4d9f68b0ee00e072ea82ec8a20ebedd1d86789a1 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -2588,7 +2588,7 @@ function stringifyRegExpWithFlags(regex, refs) {
+ 		}
+ 		if (flags.m) {
+ 			if (source[i] === "^") {
+-				pattern += `(^|(?<=[\r\n]))`;
++				pattern += `(^|[\r\n])`;
+ 				continue;
+ 			} else if (source[i] === "$") {
+ 				pattern += `($|(?=[\r\n]))`;
+diff --git a/src/to-json-schema/zod3-to-json-schema/parsers/string.ts b/src/to-json-schema/zod3-to-json-schema/parsers/string.ts
+index a4b98dc98f312ea8661e11e28d55a6b3566b9b02..a5fcf1256edbb40d85f8fd3cf22cf77e2a3bf249 100644
+--- a/src/to-json-schema/zod3-to-json-schema/parsers/string.ts
++++ b/src/to-json-schema/zod3-to-json-schema/parsers/string.ts
+@@ -388,7 +388,7 @@ function stringifyRegExpWithFlags(regex: RegExp, refs: Refs): string {
+ 
+     if (flags.m) {
+       if (source[i] === '^') {
+-        pattern += `(^|(?<=[\r\n]))`;
++        pattern += `(^|[\r\n])`;
+         continue;
+       } else if (source[i] === '$') {
+         pattern += `($|(?=[\r\n]))`;

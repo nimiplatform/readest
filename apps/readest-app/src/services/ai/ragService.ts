@@ -1,8 +1,6 @@
-import { embed, embedMany } from 'ai';
 import { aiStore } from './storage/aiStore';
 import { chunkSection, extractTextFromDocument } from './utils/chunker';
-import { withRetryAndTimeout, AI_TIMEOUTS, AI_RETRY_CONFIGS } from './utils/retry';
-import { getAIProvider } from './providers';
+import { captureBookEmbedding } from './providers';
 import { aiLogger } from './logger';
 import type { AISettings, TextChunk, ScoredChunk, EmbeddingProgress, BookIndexMeta } from './types';
 
@@ -59,8 +57,9 @@ function getChapterTitle(toc: TOCItem[] | undefined, sectionIndex: number): stri
 export async function indexBook(
   bookDoc: BookDocType,
   bookHash: string,
-  settings: AISettings,
+  _settings: AISettings,
   onProgress?: (progress: EmbeddingProgress) => void,
+  signal?: AbortSignal,
 ): Promise<void> {
   const startTime = Date.now();
   const title = extractTitle(bookDoc.metadata);
@@ -71,7 +70,7 @@ export async function indexBook(
   }
 
   aiLogger.rag.indexStart(bookHash, title);
-  const provider = getAIProvider(settings);
+  const session = captureBookEmbedding(signal);
   const sections = bookDoc.sections || [];
   const toc = bookDoc.toc || [];
 
@@ -94,7 +93,7 @@ export async function indexBook(
       try {
         const doc = await section.createDocument();
         const text = extractTextFromDocument(doc);
-        if (text.length < 100) continue;
+        if (!text) continue;
         const sectionChunks = chunkSection(
           doc,
           i,
@@ -117,26 +116,10 @@ export async function indexBook(
     }
 
     onProgress?.({ current: 0, total: allChunks.length, phase: 'embedding' });
-    const embeddingModelName =
-      settings.provider === 'ollama'
-        ? settings.ollamaEmbeddingModel
-        : settings.provider === 'openrouter'
-          ? settings.openrouterEmbeddingModel || 'text-embedding-3-small'
-          : settings.aiGatewayEmbeddingModel || 'text-embedding-3-small';
-    aiLogger.embedding.start(embeddingModelName, allChunks.length);
-
-    const texts = allChunks.map((c) => c.text);
+    const texts = allChunks.map((chunk) => chunk.text);
     try {
-      const { embeddings } = await withRetryAndTimeout(
-        () =>
-          embedMany({
-            model: provider.getEmbeddingModel(),
-            values: texts,
-          }),
-        AI_TIMEOUTS.EMBEDDING_BATCH,
-        AI_RETRY_CONFIGS.EMBEDDING,
-      );
-
+      const embeddings = await session.embed(texts, 'retrieval-document');
+      session.signal.throwIfAborted();
       for (let i = 0; i < allChunks.length; i++) {
         allChunks[i]!.embedding = embeddings[i];
       }
@@ -161,7 +144,7 @@ export async function indexBook(
       authorName: extractAuthor(bookDoc.metadata),
       totalSections: sections.length,
       totalChunks: allChunks.length,
-      embeddingModel: embeddingModelName,
+      embeddingModel: session.spaceId!,
       lastUpdated: Date.now(),
     };
     aiLogger.store.saveMeta(meta);
@@ -178,30 +161,17 @@ export async function indexBook(
 export async function hybridSearch(
   bookHash: string,
   query: string,
-  settings: AISettings,
+  _settings: AISettings,
   topK = 10,
   maxPage?: number,
 ): Promise<ScoredChunk[]> {
   aiLogger.search.query(query, maxPage);
-  const provider = getAIProvider(settings);
-  let queryEmbedding: number[] | null = null;
-
-  try {
-    // use AI SDK embed with provider's embedding model
-    const { embedding } = await withRetryAndTimeout(
-      () =>
-        embed({
-          model: provider.getEmbeddingModel(),
-          value: query,
-        }),
-      AI_TIMEOUTS.EMBEDDING_SINGLE,
-      AI_RETRY_CONFIGS.EMBEDDING,
-    );
-    queryEmbedding = embedding;
-  } catch {
-    // bm25 only fallback
-  }
-
+  const session = captureBookEmbedding();
+  const [queryVector] = await session.embed([query], 'retrieval-query');
+  const meta = await aiStore.getMeta(bookHash);
+  session.signal.throwIfAborted();
+  // Old or stale vectors still have a usable full-text index.
+  const queryEmbedding = meta?.embeddingModel === session.spaceId ? queryVector! : null;
   const results = await aiStore.hybridSearch(bookHash, queryEmbedding, query, topK, maxPage);
   aiLogger.search.hybridResults(results.length, [...new Set(results.map((r) => r.searchMethod))]);
   return results;

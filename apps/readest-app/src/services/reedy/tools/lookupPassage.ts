@@ -1,4 +1,4 @@
-import { tool } from 'ai';
+import { tool, type Tool } from 'ai';
 import { z } from 'zod';
 import type { BookRetriever, RetrieverStatus } from '../retrieval/BookRetriever';
 import type { EmbeddingModel } from '../models/EmbeddingModel';
@@ -93,7 +93,9 @@ export interface BuildLookupToolArgs {
  * not the tool itself — the tool returns the structured result; the M1.7
  * prompt builder wraps each passage at the system-message boundary.
  */
-export function buildLookupTool(args: BuildLookupToolArgs) {
+export function buildLookupTool(
+  args: BuildLookupToolArgs,
+): Tool<z.infer<typeof lookupInputSchema>, LookupToolResult> {
   const { bookHash, retriever, activeEmbeddingModel, turnState, spoilerBoundPosition, onEvent } =
     args;
 

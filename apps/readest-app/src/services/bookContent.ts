@@ -29,7 +29,7 @@ export function isBookFileContentSource(
 }
 
 async function resolveLegacyManagedSource(
-  fs: FileSystem,
+  fs: Pick<FileSystem, 'readDir'>,
   book: Book,
 ): Promise<BookContentSource | null> {
   try {
@@ -44,7 +44,7 @@ async function resolveLegacyManagedSource(
 }
 
 export async function resolveBookContentSource(
-  fs: FileSystem,
+  fs: Pick<FileSystem, 'exists' | 'readDir'>,
   book: Book,
 ): Promise<BookContentSource> {
   // Prefer the managed copy when it exists; book.filePath is device-local and

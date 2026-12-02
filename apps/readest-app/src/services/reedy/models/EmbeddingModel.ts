@@ -19,5 +19,8 @@ export interface EmbeddingModel {
    * the model's responsibility.
    */
   readonly batchSize?: number;
-  embed(texts: string[], opts?: { signal?: AbortSignal }): Promise<number[][]>;
+  embed(
+    texts: string[],
+    opts?: { signal?: AbortSignal; purpose?: 'retrieval-document' | 'retrieval-query' },
+  ): Promise<number[][]>;
 }

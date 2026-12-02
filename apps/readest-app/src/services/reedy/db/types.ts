@@ -70,6 +70,7 @@ export interface MemoryWriteArgs {
   sourceMessageId?: string | null;
   /** Optional embedding for the summary — caller embeds + supplies. */
   embedding?: number[] | null;
+  spaceId?: string;
 }
 
 export interface MemorySearchArgs {
@@ -77,6 +78,7 @@ export interface MemorySearchArgs {
   scopeKey: string;
   /** When provided, ranks via vector cosine + recency boost. When omitted, recency only. */
   queryEmbedding?: number[];
+  spaceId?: string;
   limit: number;
   /**
    * Weight for the recency component when both vector + recency are

@@ -157,12 +157,15 @@ export class MemoryConsolidator {
       },
     ];
 
+    const request = await this.opts.model.capture();
     const result = await generateText({
-      model: this.opts.model.getLanguageModel(),
+      ...request,
+      maxRetries: 0,
       system: systemPrompt,
       messages: modelMessages,
     });
 
+    request.abortSignal.throwIfAborted();
     return result.text;
   }
 }

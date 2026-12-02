@@ -1,3 +1,4 @@
+import { supportsReaderWindows } from '@/utils/window';
 import { Dispatch, SetStateAction, useCallback } from 'react';
 import { Book } from '@/types/book';
 import { useEnv } from '@/context/EnvContext';
@@ -79,7 +80,7 @@ export const useOpenBook = ({ setLoading, handleBookDownload }: UseOpenBookOptio
       if (cfi) params.set('cfi', cfi);
       if (cfi && options?.highlightSearchResult) params.set('highlight', 'search');
       const queryParams = params.size ? params.toString() : undefined;
-      if (appService?.hasWindow && settings.openBookInNewWindow) {
+      if (appService && supportsReaderWindows(appService) && settings.openBookInNewWindow) {
         showReaderWindow(appService, [book.hash], queryParams);
       } else {
         setTimeout(() => {

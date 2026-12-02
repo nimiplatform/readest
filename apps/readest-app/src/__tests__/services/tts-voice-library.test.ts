@@ -23,23 +23,10 @@ vi.mock('@/services/tts/voicePreview', () => ({
   READEST_TTS_ENGINE: 'readest-tts',
   getNativeClient: () => nativeClient,
 }));
-vi.mock('@/services/tts/providers/edge', () => ({
-  EdgeSpeechProvider: class {
-    id = 'edge-tts';
-    label = 'Edge TTS';
-    getAllVoices = async () => [];
-  },
-}));
-vi.mock('@/services/tts/providers/readest', () => ({
-  ReadestVoiceProvider: class {
-    label = 'Readest Voice';
-    getAllVoices = async () => [];
-  },
-}));
-vi.mock('@/services/tts/providers/openaiCompatible', () => ({
-  CUSTOM_TTS_PROVIDER_ID: 'custom-tts',
-  OpenAICompatibleSpeechProvider: class {
-    label = 'Custom TTS';
+vi.mock('@/services/tts/providers/nimi', () => ({
+  NimiSpeechProvider: class {
+    id = 'nimi-tts';
+    label = 'Nimi';
     getAllVoices = async () => [];
   },
 }));
@@ -56,8 +43,6 @@ import { loadVoiceLibrary } from '@/services/tts/voiceLibrary';
 const load = (platform: Partial<AppService>) =>
   loadVoiceLibrary({
     appService: platform as AppService,
-    customServices: () => [],
-    customAllowed: false,
   });
 
 describe('loadVoiceLibrary', () => {

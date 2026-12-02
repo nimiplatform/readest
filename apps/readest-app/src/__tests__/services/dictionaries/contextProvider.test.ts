@@ -66,10 +66,10 @@ describe('context dictionary provider', () => {
     mocks.premium = true;
   });
 
-  it('is unsupported without an OpenAI-compatible translator', async () => {
+  it('uses Nimi when no custom service is configured', async () => {
     setTranslators([{ ...llm('deepl'), type: 'deepl' }, llm('off', { disabled: true })]);
-    expect(await lookup()).toEqual({ ok: false, reason: 'unsupported' });
-    expect(mocks.lookupInContext).not.toHaveBeenCalled();
+    mocks.lookupInContext.mockResolvedValue(entry);
+    expect(await lookup()).toMatchObject({ ok: true, sourceLabel: 'Nimi' });
   });
 
   it('is unsupported without premium', async () => {
@@ -85,9 +85,9 @@ describe('context dictionary provider', () => {
 
     const outcome = await lookup(container);
 
-    expect(outcome).toEqual({ ok: true, headword: 'bank', sourceLabel: 'LLM b' });
+    expect(outcome).toEqual({ ok: true, headword: 'bank', sourceLabel: 'Nimi' });
     const [translator, input] = mocks.lookupInContext.mock.calls[0]!;
-    expect(translator.id).toBe('b');
+    expect(translator.id).toBe('nimi');
     expect(input).toMatchObject({
       text: 'bank',
       before: 'We walked along the',
@@ -161,7 +161,7 @@ describe('context dictionary provider', () => {
     setTranslators([llm('a')], 'deleted');
     mocks.lookupInContext.mockResolvedValue(entry);
     await lookup();
-    expect(mocks.lookupInContext.mock.calls[0]![0].id).toBe('a');
+    expect(mocks.lookupInContext.mock.calls[0]![0].id).toBe('nimi');
   });
 
   it('shows why the lookup failed instead of hiding the card', async () => {

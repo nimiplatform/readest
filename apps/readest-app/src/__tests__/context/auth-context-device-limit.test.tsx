@@ -19,6 +19,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@/utils/supabase', () => ({
+  readCachedReadestSession: () => null,
   supabase: {
     auth: {
       onAuthStateChange: (listener: Listener) => {
@@ -96,7 +97,7 @@ it('signs in once the check lets the device in', async () => {
   act(() => h.listener?.('SIGNED_IN', session('new-token')));
 
   await waitFor(() => expect(auth.current.token).toBe('new-token'));
-  expect(localStorage.getItem('token')).toBe('new-token');
+  expect(localStorage.getItem('token')).toBeNull();
 });
 
 // The browser aborts a check still running when the page reloads; taking that
@@ -159,4 +160,23 @@ it('does not sign in when the device check answers during Sign Out', async () =>
     finishRefresh({ data: { session: null }, error: null });
     await loggingOut;
   });
+});
+
+it('clears the old admitted account while a different account waits for its device check', async () => {
+  const auth = renderAuth();
+  h.hasDeviceLimit.mockReturnValue(false);
+  act(() => h.listener?.('SIGNED_IN', session('first-token')));
+  expect(auth.current.user?.id).toBe(user.id);
+
+  h.hasDeviceLimit.mockReturnValue(true);
+  h.fetchSyncDevices.mockResolvedValue(BLOCKED);
+  await act(async () =>
+    h.listener?.('SIGNED_IN', {
+      ...session('second-token'),
+      user: { ...user, id: 'another-reader' },
+    }),
+  );
+  expect(auth.current.user).toBeNull();
+  expect(auth.current.token).toBeNull();
+  expect(localStorage.getItem('user')).toBeNull();
 });

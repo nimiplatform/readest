@@ -11,8 +11,6 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-import { TTSUtils } from '@/services/tts/TTSUtils';
-
 const h = vi.hoisted(() => {
   const createAudioData = vi.fn();
   let sessionOnEvent: ((e: { type: string; message?: string }) => void) | null = null;
@@ -56,17 +54,12 @@ vi.mock('@/services/environment', async (importOriginal) => ({
   isTauriAppPlatform: () => tauriPlatform,
 }));
 
-vi.mock('@/libs/edgeTTS', () => {
-  class EdgeSpeechTTS {
-    static voices = [
-      { name: 'Aria', id: 'en-US-AriaNeural', lang: 'en-US' },
-      { name: 'Ryan', id: 'en-GB-RyanNeural', lang: 'en-GB' },
-      { name: 'Denise', id: 'fr-FR-DeniseNeural', lang: 'fr-FR' },
-    ];
-    createAudioData = h.createAudioData;
-  }
-  return { EdgeSpeechTTS };
-});
+vi.mock('@/services/tts/providers/nimi', () => ({
+  NimiSpeechProvider: class {
+    fallbackVoiceId = 'nimi:default';
+    synthesize = h.createAudioData;
+  },
+}));
 
 vi.mock('@/services/tts/WebAudioPlayer', () => ({
   WebAudioPlayer: class {
@@ -92,7 +85,7 @@ vi.mock('@/services/tts/NativeTTSClient', () => ({
   },
 }));
 
-import { pronounceWord, pickEdgeVoiceId, cancelWordPronounce } from '@/services/tts/wordPronouncer';
+import { pronounceWord, cancelWordPronounce } from '@/services/tts/wordPronouncer';
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -104,32 +97,16 @@ beforeEach(() => {
   h.createAudioData.mockReset();
 });
 
-describe('pickEdgeVoiceId', () => {
-  it('returns the first Edge voice whose locale matches the language', () => {
-    expect(pickEdgeVoiceId('en')).toBe('en-US-AriaNeural');
-    expect(pickEdgeVoiceId('fr')).toBe('fr-FR-DeniseNeural');
-  });
-
-  it('falls back to the default English voice for an unknown language', () => {
-    expect(pickEdgeVoiceId('xx')).toBe('en-US-AriaNeural');
-  });
-
-  it("respects the user's preferred Edge voice for the language when valid", () => {
-    const spy = vi.spyOn(TTSUtils, 'getPreferredVoice').mockReturnValue('en-GB-RyanNeural');
-    expect(pickEdgeVoiceId('en')).toBe('en-GB-RyanNeural');
-    spy.mockRestore();
-  });
-});
-
 describe('pronounceWord — Edge path', () => {
   it('synthesizes with Edge and schedules playback without touching the fallback', async () => {
-    h.createAudioData.mockResolvedValue({ data: new ArrayBuffer(8), boundaries: [] });
+    h.createAudioData.mockResolvedValue({ audio: new ArrayBuffer(8), boundaries: [] });
     const onStatus = vi.fn();
 
     await pronounceWord('hello', 'en', {}, onStatus);
 
     expect(h.createAudioData).toHaveBeenCalledWith(
-      expect.objectContaining({ text: 'hello', lang: 'en', voice: 'en-US-AriaNeural' }),
+      expect.objectContaining({ text: 'hello', lang: 'en', voice: 'nimi:default' }),
+      expect.any(AbortSignal),
     );
     expect(h.player.scheduleChunk).toHaveBeenCalledTimes(1);
     expect(h.webSpeak).not.toHaveBeenCalled();
@@ -141,7 +118,7 @@ describe('pronounceWord — Edge path', () => {
   });
 
   it('reports an error when the audio context surfaces one mid-playback', async () => {
-    h.createAudioData.mockResolvedValue({ data: new ArrayBuffer(8), boundaries: [] });
+    h.createAudioData.mockResolvedValue({ audio: new ArrayBuffer(8), boundaries: [] });
     const onStatus = vi.fn();
 
     await pronounceWord('hello', 'en', {}, onStatus);
@@ -189,14 +166,13 @@ describe('pronounceWord — platform speech path', () => {
     expect(h.webSpeak).not.toHaveBeenCalled();
   });
 
-  it('retries via the authenticated https proxy on the web when wss fails', async () => {
+  it('keeps network synthesis inside Nimi when the configured voice fails', async () => {
     h.createAudioData.mockRejectedValue(new Error('wss blocked'));
 
     await pronounceWord('hello', 'en', {}, vi.fn());
     await flush();
 
-    // wss attempt + https proxy retry
-    expect(h.createAudioData).toHaveBeenCalledTimes(2);
+    expect(h.createAudioData).toHaveBeenCalledTimes(1);
   });
 
   it('does not retry via the https proxy on Tauri when wss fails', async () => {

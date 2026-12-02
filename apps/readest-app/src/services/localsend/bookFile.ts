@@ -1,3 +1,4 @@
+import { isNimiDesktop } from '@/services/localsend/platform';
 import type { Book } from '@/types/book';
 import type { AppService } from '@/types/system';
 import { EXTS, MIMETYPES } from '@/libs/document';
@@ -49,6 +50,7 @@ export async function resolveBookSendFile(
   const fileName = `${makeSafeFilename(book.sourceTitle || book.title || book.hash)}.${ext}`;
   return {
     path: await appService.resolveFilePath(path, base),
+    ...(isNimiDesktop() ? { file: await appService.openFile(path, base) } : {}),
     fileName,
     mimeType,
     preview: await resolveCoverPreview(book, appService),

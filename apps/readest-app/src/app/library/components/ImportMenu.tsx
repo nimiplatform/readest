@@ -1,3 +1,4 @@
+import { eventDispatcher } from '@/utils/event';
 import clsx from 'clsx';
 import { MdContentPaste, MdLanguage, MdMenuBook, MdRssFeed } from 'react-icons/md';
 import { LuLibrary } from 'react-icons/lu';
@@ -81,6 +82,20 @@ const ImportMenu: React.FC<ImportMenuProps> = ({
         Icon={<IoFileTray className='h-5 w-5' />}
         onClick={handleImportFromFiles}
       />
+      {process.env['NEXT_PUBLIC_NIMI_CARRIER'] && (
+        <MenuItem
+          label={
+            process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop'
+              ? _('Share this library…')
+              : _('From PC library')
+          }
+          Icon={<LuLibrary className='h-5 w-5' />}
+          onClick={() => {
+            setIsDropdownOpen?.(false);
+            eventDispatcher.dispatch('readest-pc-library', {});
+          }}
+        />
+      )}
       {onImportBooksFromDirectory && (
         <MenuItem
           label={_('From Directory')}

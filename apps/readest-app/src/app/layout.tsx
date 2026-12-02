@@ -4,6 +4,7 @@ import Script from 'next/script';
 import { ViewTransitions } from '@/components/ViewTransitions';
 import { EnvProvider } from '@/context/EnvContext';
 import Providers from '@/components/Providers';
+import NimiReaderSession from '@/components/NimiReaderSession';
 
 import '../styles/globals.css';
 
@@ -129,13 +130,20 @@ const devHmrPatchScript = `(${patchTauriHmrWebSocket.toString()})(${JSON.stringi
 // 'export'`), so the file isn't emitted — the request would return the SPA
 // fallback HTML and crash with `Unexpected token '<'`. All runtime-config
 // consumers fall back to `NEXT_PUBLIC_*` envs baked at build time on Tauri.
-const shouldInjectRuntimeConfig = process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'web';
+const nimiCarrier = process.env['NEXT_PUBLIC_NIMI_CARRIER'];
+const shouldInjectRuntimeConfig = !nimiCarrier && process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'web';
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const reader = (
+    <EnvProvider>
+      <Providers>{children}</Providers>
+    </EnvProvider>
+  );
   // Browser extensions can inject attributes on <html> before React hydrates it.
   return (
     <html
       lang='en'
+      data-nimi-carrier={nimiCarrier}
       suppressHydrationWarning
       className={process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'tauri' ? 'edge-to-edge' : ''}
     >
@@ -152,9 +160,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body>
         <ViewTransitions>
-          <EnvProvider>
-            <Providers>{children}</Providers>
-          </EnvProvider>
+          {nimiCarrier ? <NimiReaderSession>{reader}</NimiReaderSession> : reader}
         </ViewTransitions>
       </body>
     </html>

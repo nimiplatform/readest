@@ -1,4 +1,4 @@
-import { streamText, stepCountIs, type ModelMessage } from 'ai';
+import { streamText, isStepCount, type ModelMessage } from 'ai';
 import type { ChatModel } from '../models/ChatModel';
 import type { PromptLayer, BuiltContext } from '../context';
 import { buildPromptContext } from '../context';
@@ -85,7 +85,7 @@ export interface AgentRuntimeOptions {
  * extractCitations / history / requestPermission).
  *
  * Vercel SDK does the multi-step tool loop internally via
- * stopWhen=stepCountIs(maxSteps); we walk fullStream once and map each
+ * stopWhen=isStepCount(maxSteps); we walk fullStream once and map each
  * part to a ReedyEvent without re-implementing the dispatch loop. The
  * plan reserves a per-step outer loop for memory-write checkpoints —
  * defer that until Phase 3 actually surfaces a hook.
@@ -108,8 +108,16 @@ export class AgentRuntime {
     // Build the system prompt and the ToolContext the registry will hand
     // to every tool dispatched in this turn.
     let ctx: BuiltContext;
+    let request: Awaited<ReturnType<ChatModel['capture']>>;
     try {
-      ctx = buildPromptContext({ model: this.opts.model, layers: this.opts.layers });
+      request = await this.opts.model.capture(input.signal);
+      ctx = buildPromptContext({
+        model: {
+          ...this.opts.model,
+          contextWindow: request.contextWindow ?? this.opts.model.contextWindow,
+        },
+        layers: this.opts.layers,
+      });
     } catch (err) {
       yield events.error('unknown', `failed to build prompt context: ${stringifyErr(err)}`, false);
       yield events.done({
@@ -124,7 +132,7 @@ export class AgentRuntime {
       bookHash: input.bookHash,
       sessionId: input.sessionId,
       assistantMessageId,
-      signal: input.signal ?? new AbortController().signal,
+      signal: request.abortSignal,
       // ToolRegistry only invokes requestPermission for non-read tools, so
       // the default here is reached only when the caller didn't supply a
       // prompt — in which case we deny rather than silently writing /
@@ -144,12 +152,12 @@ export class AgentRuntime {
 
     try {
       const result = streamText({
-        model: this.opts.model.getLanguageModel(),
+        ...request,
         system: ctx.system,
         messages,
         tools: this.buildToolSet(toolCtx, input.toolAllowlist),
-        stopWhen: stepCountIs(this.maxSteps),
-        abortSignal: input.signal,
+        stopWhen: isStepCount(this.maxSteps),
+        maxRetries: 0,
       });
 
       let stepIndex = 0;

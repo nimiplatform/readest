@@ -12,6 +12,16 @@ const { authFetch, app } = vi.hoisted(() => ({
 // at startup. Each test creates its client after seeding storage, so the
 // client's own startup refresh runs on that storage as it does in the app.
 vi.mock('@/utils/supabase', () => ({
+  readCachedReadestSession: () => {
+    const stored = JSON.parse(localStorage.getItem(SDK_KEY) || 'null');
+    return (
+      stored && {
+        userId: stored.user.id,
+        accessToken: stored.access_token,
+        refreshToken: stored.refresh_token,
+      }
+    );
+  },
   get supabase() {
     return app.client;
   },
@@ -109,7 +119,7 @@ afterEach(async () => {
 describe('AuthContext startup session restore', () => {
   it('keeps the user signed in when the network is down at launch, and refreshes once it is back', async () => {
     vi.useFakeTimers();
-    seedAppSession();
+    localStorage.setItem('user', JSON.stringify(user));
     seedExpiredSdkSession();
     respondToRefresh(async () => {
       throw new TypeError('Failed to fetch');
@@ -123,8 +133,8 @@ describe('AuthContext startup session restore', () => {
     expect(refreshRequests().length).toBeGreaterThan(1);
     expect(result.current.token).toBe('access-token-a');
     expect(result.current.user?.id).toBe(user.id);
-    expect(localStorage.getItem('token')).toBe('access-token-a');
-    expect(localStorage.getItem('refresh_token')).toBe('refresh-token-a');
+    expect(localStorage.getItem('token')).toBeNull();
+    expect(localStorage.getItem('refresh_token')).toBeNull();
     expect(localStorage.getItem(SDK_KEY)).not.toBeNull();
 
     // The network comes back: the SDK's auto-refresh renews the session.
@@ -134,7 +144,8 @@ describe('AuthContext startup session restore', () => {
     await act(() => vi.advanceTimersByTimeAsync(35_000));
 
     expect(result.current.token).toBe('access-token-b');
-    expect(localStorage.getItem('refresh_token')).toBe('refresh-token-b');
+    expect(JSON.parse(localStorage.getItem(SDK_KEY)!).refresh_token).toBe('refresh-token-b');
+    expect(localStorage.getItem('refresh_token')).toBeNull();
   });
 
   it('signs out when the server rejects the stored refresh token', async () => {
@@ -173,7 +184,8 @@ describe('AuthContext startup session restore', () => {
     expect(result.current.token).toBe('access-token-a');
     await waitFor(() => expect(result.current.token).toBe('access-token-b'));
     expect(result.current.user?.id).toBe(user.id);
-    expect(localStorage.getItem('refresh_token')).toBe('refresh-token-b');
+    expect(JSON.parse(localStorage.getItem(SDK_KEY)!).refresh_token).toBe('refresh-token-b');
+    expect(localStorage.getItem('refresh_token')).toBeNull();
     expect(refreshRequests()).toHaveLength(1);
     const body = refreshRequests()[0]![1]?.body;
     expect(typeof body === 'string' ? body : '').toContain('refresh-token-a');

@@ -239,7 +239,7 @@ describe('handleAuthCallback', () => {
     expect(mockNavigate).toHaveBeenCalledWith('/reader');
     // AuthProvider stores nothing when its device check fails, and an offline
     // launch restores the sign-in from this key.
-    expect(localStorage.getItem('refresh_token')).toBe('rotated-refresh');
+    expect(localStorage.getItem('refresh_token')).toBeNull();
   });
 
   it('should default next to "/" when not specified', async () => {
@@ -427,6 +427,6 @@ describe('handleAuthCallback', () => {
 
     await vi.waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/library'));
     expect(mockLogin).toHaveBeenCalledWith('url-token', user);
-    expect(localStorage.getItem('refresh_token')).toBe('url-refresh');
+    expect(localStorage.getItem('refresh_token')).toBeNull();
   });
 });

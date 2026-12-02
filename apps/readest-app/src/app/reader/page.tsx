@@ -13,7 +13,7 @@ import { useClipUrlIngress } from '@/hooks/useClipUrlIngress';
 import { useRestoreLibraryOnRelaunch } from '@/hooks/useRestoreLibraryOnRelaunch';
 import { useSettingsStore } from '@/store/settingsStore';
 import { checkForAppUpdates, checkAppReleaseNotes } from '@/helpers/updater';
-import { tauriHandleSetAlwaysOnTop } from '@/utils/window';
+import { supportsReaderWindows, tauriHandleSetAlwaysOnTop } from '@/utils/window';
 import ClipSignInAlert from '@/components/ClipSignInAlert';
 import Reader from './components/Reader';
 
@@ -40,7 +40,7 @@ export default function Page() {
         checkAppReleaseNotes();
       }
     };
-    if (appService?.hasWindow && settings.alwaysOnTop) {
+    if (supportsReaderWindows(appService) && settings.alwaysOnTop) {
       tauriHandleSetAlwaysOnTop(settings.alwaysOnTop);
     }
     doCheckAppUpdates();

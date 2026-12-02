@@ -14,11 +14,11 @@ vi.mock('@/services/tts/WebSpeechClient', () => ({
   }),
 }));
 
-vi.mock('@/services/tts/EdgeTTSClient', () => ({
+vi.mock('@/services/tts/BufferedTTSClient', () => ({
   // constants.ts imports this named const from the same module; the mock
   // factory replaces the whole module, so it must re-export it too.
   DEFAULT_SENTENCE_GAP_SEC: 0.15,
-  EdgeTTSClient: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
+  BufferedTTSClient: vi.fn().mockImplementation(function (this: Record<string, unknown>) {
     Object.assign(this, createMockTTSClient('edge'), {
       setSentenceGap: vi.fn(),
       setParagraphGap: vi.fn(),
@@ -265,7 +265,7 @@ describe('TTSController', () => {
     test("releases it when the book's language picks Web TTS", async () => {
       await controller.init();
       await controller.initViewTTS(0);
-      expect(controller.ttsClient).toBe(controller.ttsEdgeClient);
+      expect(controller.ttsClient).toBe(controller.ttsNimiClient);
       expect(unblock, 'the silent audio is left alone until reading starts').not.toHaveBeenCalled();
 
       vi.mocked(TTSUtils.getPreferredClientForLang).mockReturnValueOnce('web');
@@ -278,7 +278,7 @@ describe('TTSController', () => {
     });
 
     test('restores it when switching from Web TTS to Edge', async () => {
-      controller.ttsEdgeVoices = [{ id: 'edge-voice-1', name: 'Edge', lang: 'ja-JP' }];
+      controller.ttsNimiVoices = [{ id: 'edge-voice-1', name: 'Edge', lang: 'ja-JP' }];
       await controller.initViewTTS(0);
 
       await controller.setVoice('unknown-voice', 'ja');
@@ -289,7 +289,7 @@ describe('TTSController', () => {
       await controller.stop();
       await controller.setVoice('edge-voice-1', 'ja');
       await controller.start();
-      expect(controller.ttsClient).toBe(controller.ttsEdgeClient);
+      expect(controller.ttsClient).toBe(controller.ttsNimiClient);
       expect(unblock, 'the silent audio is restored for Edge').toHaveBeenCalledTimes(1);
     });
 
@@ -410,7 +410,7 @@ describe('TTSController', () => {
       expect(c.ttsNativeClient).not.toBeNull();
       const voices = [{ id: 'speechd:espeak-ng:English', name: 'English', lang: 'en' }];
       vi.mocked(c.ttsNativeClient!.getAllVoices).mockResolvedValue(voices);
-      vi.mocked(c.ttsEdgeClient.init).mockResolvedValue(false);
+      vi.mocked(c.ttsNimiClient.init).mockResolvedValue(false);
       vi.mocked(c.ttsWebClient.init).mockResolvedValue(false);
       await c.init();
       expect(c.ttsNativeVoices).toEqual(voices);
@@ -426,7 +426,7 @@ describe('TTSController', () => {
       vi.mocked(c.ttsNativeClient!.init).mockResolvedValue(false);
       await c.init();
       expect(c.ttsNativeVoices).toEqual([]);
-      expect(c.ttsClient).toBe(c.ttsEdgeClient);
+      expect(c.ttsClient).toBe(c.ttsNimiClient);
     });
 
     test('does not create native client on other desktop platforms or web', () => {
@@ -450,7 +450,7 @@ describe('TTSController', () => {
     test('initialises edge and web clients', async () => {
       await controller.init();
 
-      expect(controller.ttsEdgeClient.init).toHaveBeenCalled();
+      expect(controller.ttsNimiClient.init).toHaveBeenCalled();
       expect(controller.ttsWebClient.init).toHaveBeenCalled();
     });
 
@@ -458,7 +458,7 @@ describe('TTSController', () => {
       // Each init can take seconds (Edge synthesizes a probe sentence, system
       // TTS waits for its voice list); in sequence they add up before play.
       let edgeDone!: (ok: boolean) => void;
-      vi.mocked(controller.ttsEdgeClient.init).mockImplementation(
+      vi.mocked(controller.ttsNimiClient.init).mockImplementation(
         () => new Promise<boolean>((resolve) => (edgeDone = resolve)),
       );
       const ready = controller.init();
@@ -479,7 +479,7 @@ describe('TTSController', () => {
       await controller.init();
 
       expect(controller.ttsWebClient.getAllVoices).toHaveBeenCalled();
-      expect(controller.ttsEdgeClient.getAllVoices).toHaveBeenCalled();
+      expect(controller.ttsNimiClient.getAllVoices).toHaveBeenCalled();
     });
 
     test('respects preferred client from TTSUtils', async () => {
@@ -519,7 +519,7 @@ describe('TTSController', () => {
 
   describe('supportsGapControl', () => {
     test('returns true when ttsClient is the edge client', () => {
-      controller.ttsClient = controller.ttsEdgeClient;
+      controller.ttsClient = controller.ttsNimiClient;
       expect(controller.supportsGapControl()).toBe(true);
     });
 
@@ -530,15 +530,15 @@ describe('TTSController', () => {
   });
 
   describe('setSentenceGap', () => {
-    test('delegates to ttsEdgeClient.setSentenceGap with the given value', () => {
+    test('delegates to ttsNimiClient.setSentenceGap with the given value', () => {
       controller.setSentenceGap(0.5);
-      expect(controller.ttsEdgeClient.setSentenceGap).toHaveBeenCalledWith(0.5);
+      expect(controller.ttsNimiClient.setSentenceGap).toHaveBeenCalledWith(0.5);
     });
   });
 
   describe('setVoice', () => {
     test('switches to edge client when voice found in edge voices', async () => {
-      controller.ttsEdgeVoices = [{ id: 'edge-voice-1', name: 'Edge Voice', lang: 'en-US' }];
+      controller.ttsNimiVoices = [{ id: 'edge-voice-1', name: 'Edge Voice', lang: 'en-US' }];
       await controller.setVoice('edge-voice-1', 'en');
 
       expect(controller.ttsClient.name).toBe('edge');
@@ -548,7 +548,7 @@ describe('TTSController', () => {
     });
 
     test('switches to web client when voice not in edge or native', async () => {
-      controller.ttsEdgeVoices = [{ id: 'edge-voice-1', name: 'Edge Voice', lang: 'en-US' }];
+      controller.ttsNimiVoices = [{ id: 'edge-voice-1', name: 'Edge Voice', lang: 'en-US' }];
       await controller.setVoice('unknown-voice', 'en');
 
       expect(controller.ttsClient.name).toBe('web');
@@ -567,7 +567,7 @@ describe('TTSController', () => {
     test('throws when native voice found but native client unavailable', async () => {
       // non-android, ttsNativeClient is null, but we force nativeVoices
       controller.ttsNativeVoices = [{ id: 'native-v', name: 'Native', lang: 'en-US' }];
-      controller.ttsEdgeVoices = [];
+      controller.ttsNimiVoices = [];
 
       await expect(controller.setVoice('native-v', 'en')).rejects.toThrow(
         'Native TTS client is not available',
@@ -575,7 +575,7 @@ describe('TTSController', () => {
     });
 
     test('skips disabled voices', async () => {
-      controller.ttsEdgeVoices = [
+      controller.ttsNimiVoices = [
         { id: 'edge-voice-1', name: 'Edge Voice', lang: 'en-US', disabled: true },
       ];
       await controller.setVoice('edge-voice-1', 'en');
@@ -584,14 +584,14 @@ describe('TTSController', () => {
     });
 
     test('uses empty voiceId to match any non-disabled voice', async () => {
-      controller.ttsEdgeVoices = [{ id: 'edge-v', name: 'Edge', lang: 'en-US' }];
+      controller.ttsNimiVoices = [{ id: 'edge-v', name: 'Edge', lang: 'en-US' }];
       await controller.setVoice('', 'en');
       expect(controller.ttsClient.name).toBe('edge');
     });
 
     test('sets rate on newly selected client', async () => {
       controller.ttsRate = 1.8;
-      controller.ttsEdgeVoices = [{ id: 'ev', name: 'E', lang: 'en-US' }];
+      controller.ttsNimiVoices = [{ id: 'ev', name: 'E', lang: 'en-US' }];
       await controller.setVoice('ev', 'en');
       expect(controller.ttsClient.setRate).toHaveBeenCalledWith(1.8);
     });
@@ -605,7 +605,7 @@ describe('TTSController', () => {
       const webVoices: TTSVoicesGroup[] = [
         { id: 'wg', name: 'Web', voices: [{ id: 'w1', name: 'W1', lang: 'en-US' }] },
       ];
-      vi.mocked(controller.ttsEdgeClient.getVoices).mockResolvedValue(edgeVoices);
+      vi.mocked(controller.ttsNimiClient.getVoices).mockResolvedValue(edgeVoices);
       vi.mocked(controller.ttsWebClient.getVoices).mockResolvedValue(webVoices);
 
       const result = await controller.getVoices('en');
@@ -621,7 +621,7 @@ describe('TTSController', () => {
         { id: 'ng', name: 'Native', voices: [{ id: 'n1', name: 'N1', lang: 'en-US' }] },
       ];
       vi.mocked(c.ttsNativeClient!.getVoices).mockResolvedValue(nativeVoices);
-      vi.mocked(c.ttsEdgeClient.getVoices).mockResolvedValue([]);
+      vi.mocked(c.ttsNimiClient.getVoices).mockResolvedValue([]);
       vi.mocked(c.ttsWebClient.getVoices).mockResolvedValue([]);
 
       const result = await c.getVoices('en');
@@ -635,7 +635,7 @@ describe('TTSController', () => {
         { id, name: id, voices: [{ id: `${id}-1`, name: id, lang: 'en-US' }] },
       ];
       vi.mocked(c.ttsNativeClient!.getVoices).mockResolvedValue(group('native'));
-      vi.mocked(c.ttsEdgeClient.getVoices).mockResolvedValue(group('edge'));
+      vi.mocked(c.ttsNimiClient.getVoices).mockResolvedValue(group('edge'));
       vi.mocked(c.ttsWebClient.getVoices).mockResolvedValue(group('web'));
       expect((await c.getVoices('en')).map((g) => g.id)).toEqual(['edge', 'native', 'web']);
     });
@@ -674,22 +674,22 @@ describe('TTSController', () => {
   describe('setPrimaryLang', () => {
     test('calls setPrimaryLang on initialized clients', async () => {
       // Mark clients as initialized
-      controller.ttsEdgeClient.initialized = true;
+      controller.ttsNimiClient.initialized = true;
       controller.ttsWebClient.initialized = true;
 
       await controller.setPrimaryLang('fr');
 
-      expect(controller.ttsEdgeClient.setPrimaryLang).toHaveBeenCalledWith('fr');
+      expect(controller.ttsNimiClient.setPrimaryLang).toHaveBeenCalledWith('fr');
       expect(controller.ttsWebClient.setPrimaryLang).toHaveBeenCalledWith('fr');
     });
 
     test('skips uninitialised clients', async () => {
-      controller.ttsEdgeClient.initialized = false;
+      controller.ttsNimiClient.initialized = false;
       controller.ttsWebClient.initialized = false;
 
       await controller.setPrimaryLang('de');
 
-      expect(controller.ttsEdgeClient.setPrimaryLang).not.toHaveBeenCalled();
+      expect(controller.ttsNimiClient.setPrimaryLang).not.toHaveBeenCalled();
       expect(controller.ttsWebClient.setPrimaryLang).not.toHaveBeenCalled();
     });
   });
@@ -2201,14 +2201,14 @@ describe('TTSController', () => {
     test('stops playback and clears tts', async () => {
       const stopSpy = vi.spyOn(controller, 'stop').mockResolvedValue();
       controller.ttsWebClient.initialized = true;
-      controller.ttsEdgeClient.initialized = true;
+      controller.ttsNimiClient.initialized = true;
 
       await controller.shutdown();
 
       expect(stopSpy).toHaveBeenCalled();
       expect(mockView.tts).toBeNull();
       expect(controller.ttsWebClient.shutdown).toHaveBeenCalled();
-      expect(controller.ttsEdgeClient.shutdown).toHaveBeenCalled();
+      expect(controller.ttsNimiClient.shutdown).toHaveBeenCalled();
     });
 
     test('shuts down native client when initialized', async () => {
@@ -2226,12 +2226,12 @@ describe('TTSController', () => {
     test('skips shutdown of uninitialized clients', async () => {
       vi.spyOn(controller, 'stop').mockResolvedValue();
       controller.ttsWebClient.initialized = false;
-      controller.ttsEdgeClient.initialized = false;
+      controller.ttsNimiClient.initialized = false;
 
       await controller.shutdown();
 
       expect(controller.ttsWebClient.shutdown).not.toHaveBeenCalled();
-      expect(controller.ttsEdgeClient.shutdown).not.toHaveBeenCalled();
+      expect(controller.ttsNimiClient.shutdown).not.toHaveBeenCalled();
     });
   });
 
@@ -2428,7 +2428,7 @@ describe('TTSController', () => {
 
     test('does not keep the WebView awake for a buffered (Edge) engine — it emits its own audio', async () => {
       const c = await makeAndroidNativeController();
-      c.ttsClient = c.ttsEdgeClient; // mediaClock === true
+      c.ttsClient = c.ttsNimiClient; // mediaClock === true
       vi.spyOn(c, 'forward').mockResolvedValue();
 
       c.speak('<speak>hello</speak>');
@@ -2472,7 +2472,7 @@ describe('TTSController', () => {
     // tone exactly as the direct-speak engines do.
     test('starts the keep-alive when a buffered (Edge) session is paused', async () => {
       const c = await makeAndroidNativeController();
-      c.ttsClient = c.ttsEdgeClient; // mediaClock === true
+      c.ttsClient = c.ttsNimiClient; // mediaClock === true
       vi.spyOn(c, 'forward').mockResolvedValue();
       c.speak('<speak>hello</speak>');
       await vi.waitFor(() => expect(c.state).toBe('playing'), { timeout: 5000 });
@@ -2492,7 +2492,7 @@ describe('TTSController', () => {
       ['Edge', true],
     ] as const)('drops the keep-alive once a paused %s session has idled for ten minutes', async (_engine, buffered) => {
       const c = await makeAndroidNativeController();
-      if (buffered) c.ttsClient = c.ttsEdgeClient;
+      if (buffered) c.ttsClient = c.ttsNimiClient;
       vi.spyOn(c, 'forward').mockResolvedValue();
       c.speak('<speak>hello</speak>');
       await vi.waitFor(() => expect(c.state).toBe('playing'), { timeout: 5000 });
@@ -2611,7 +2611,7 @@ describe('TTSController', () => {
     'preprocess',
   ] as const)('a skipped utterance awaiting %s cannot abort the speech that replaced it (#7065)', async (pendingStage) => {
     await controller.initViewTTS(0);
-    controller.ttsClient = controller.ttsEdgeClient;
+    controller.ttsClient = controller.ttsNimiClient;
     vi.spyOn(controller, 'preloadNextSSML').mockResolvedValue();
     let finishOldPreload!: () => void;
     const oldPreload = new Promise<void>((resolve) => {
@@ -2877,7 +2877,7 @@ describe('TTSController', () => {
       const [, signal] = vi.mocked(controller.ttsClient.speak).mock.calls[0]!;
       expect((signal as AbortSignal).aborted).toBe(false);
 
-      controller.ttsEdgeVoices = [{ id: 'edge-voice-1', name: 'Edge Voice', lang: 'en-US' }];
+      controller.ttsNimiVoices = [{ id: 'edge-voice-1', name: 'Edge Voice', lang: 'en-US' }];
       await controller.setVoice('edge-voice-1', 'en');
 
       expect((signal as AbortSignal).aborted).toBe(true);

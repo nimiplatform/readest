@@ -108,7 +108,7 @@ const XRayStatus: React.FC<{ bookKey: string; word?: string }> = ({ bookKey, wor
       {word && <XRayMentionList bookKey={bookKey} names={[word]} />}
       <p className='not-eink:opacity-70 text-sm'>
         {!isXRayAvailable()
-          ? _('Add an OpenAI-compatible translator in Custom Translators to use it.')
+          ? _('Check the text model in Nimi and your reading plan.')
           : xray
             ? _('No X-Ray match found up to your current location.')
             : _('X-Ray uses only what you have read.')}

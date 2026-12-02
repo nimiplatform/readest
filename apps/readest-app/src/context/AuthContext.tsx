@@ -11,7 +11,7 @@ import {
   useRef,
 } from 'react';
 import { isAuthRetryableFetchError, User } from '@supabase/supabase-js';
-import { supabase } from '@/utils/supabase';
+import { readCachedReadestSession, supabase } from '@/utils/supabase';
 import { claimGiftCards } from '@/libs/payment/gift/client';
 import { fetchSyncDevices, hasDeviceLimit } from '@/libs/syncDevices';
 import posthog from 'posthog-js';
@@ -27,19 +27,23 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-  const [token, setToken] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      return localStorage.getItem('token');
-    }
-    return null;
+  const [startup] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    const storedUser = localStorage.getItem('user');
+    if (!storedUser) return null;
+    const user: User = JSON.parse(storedUser);
+    const cached = readCachedReadestSession();
+    if (cached && cached.userId !== user.id) return null;
+    // Older installations kept extra token keys. Recover a sole legacy
+    // session once and clear the keys when the SDK confirms the account.
+    return {
+      user,
+      token: cached?.accessToken ?? localStorage.getItem('token'),
+      refreshToken: cached?.refreshToken ?? localStorage.getItem('refresh_token'),
+    };
   });
-  const [user, setUser] = useState<User | null>(() => {
-    if (typeof window !== 'undefined') {
-      const userJson = localStorage.getItem('user');
-      return userJson ? JSON.parse(userJson) : null;
-    }
-    return null;
-  });
+  const [token, setToken] = useState<string | null>(startup?.token ?? null);
+  const [user, setUser] = useState<User | null>(startup?.user ?? null);
   // logout() refreshes before signing out, which reports the session again.
   const signingOut = useRef(false);
 
@@ -48,10 +52,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // The SDK's latest report, so a device check that answers late can't
     // publish a session that has changed or ended since.
     let latestSession: Session | null = null;
-    const publishSession = ({ access_token, refresh_token, user }: Session) => {
+    const publishSession = ({ access_token, user }: Session) => {
       console.log('Syncing session');
-      localStorage.setItem('token', access_token);
-      localStorage.setItem('refresh_token', refresh_token);
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh_token');
       localStorage.setItem('user', JSON.stringify(user));
       posthog.identify(user.id);
       setToken(access_token);
@@ -77,6 +81,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // which still lets a sign-in through when the server can't answer.
       const storedUser = localStorage.getItem('user');
       const signedIn = !!storedUser && JSON.parse(storedUser).id === session.user.id;
+      if (storedUser && !signedIn) {
+        localStorage.removeItem('user');
+        localStorage.removeItem('token');
+        localStorage.removeItem('refresh_token');
+        setUser(null);
+        setToken(null);
+      }
       if (signedIn || !hasDeviceLimit(session.access_token)) {
         publishSession(session);
         return;
@@ -108,8 +119,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       }
     };
 
+    let recoveryToken = startup?.refreshToken;
     const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
       if (session || event !== 'INITIAL_SESSION') {
+        recoveryToken = null;
         syncSession(session);
         return;
       }
@@ -118,9 +131,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       // stored session but still reports null. When the SDK's own startup
       // refresh fails with an error it doesn't retry, it drops its session
       // before this listener exists, so that SIGNED_OUT never reaches the app.
-      // Ask the server about the app's refresh token before signing out.
+      // Try the same account's session snapshot before signing out.
       // Not awaited: the SDK callback must not wait on another SDK call.
-      const refreshToken = localStorage.getItem('refresh_token');
+      const refreshToken = recoveryToken;
+      recoveryToken = null;
       if (refreshToken) {
         void restoreSession(refreshToken);
       } else {
@@ -130,9 +144,10 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
     refreshSession();
     return () => {
+      latestSession = null;
       subscription?.subscription.unsubscribe();
     };
-  }, []);
+  }, [startup]);
 
   // setToken / setUser from useState are stable across renders, so the empty
   // deps array is correct. Wrapping in useCallback (and only including stable
@@ -153,7 +168,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       console.log('Logging in');
       setToken(newToken);
       setUser(newUser);
-      localStorage.setItem('token', newToken);
+      localStorage.removeItem('token');
+      localStorage.removeItem('refresh_token');
       localStorage.setItem('user', JSON.stringify(newUser));
       // Gift cards bought for this email reach the account at sign-in; the
       // refreshed session then carries the gifted plan.
@@ -171,6 +187,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     // saw the user signed in, so the library kept them signed in (#7726).
     signingOut.current = true;
     localStorage.removeItem('token');
+    localStorage.removeItem('refresh_token');
     localStorage.removeItem('user');
     setToken(null);
     setUser(null);

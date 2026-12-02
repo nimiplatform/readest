@@ -81,7 +81,7 @@ describe('AuthContext logout', () => {
   it('revokes only the current session and clears the local SDK and app state', async () => {
     const { result } = renderHook(() => useAuth(), { wrapper: AuthProvider });
     await waitFor(() => expect(result.current.user?.id).toBe(user.id));
-    expect(localStorage.getItem('refresh_token')).toBe('test-refresh-token');
+    expect(localStorage.getItem('refresh_token')).toBeNull();
 
     await act(async () => {
       await result.current.logout();

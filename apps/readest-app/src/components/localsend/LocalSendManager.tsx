@@ -7,7 +7,7 @@ import { useQuotaStats } from '@/hooks/useQuotaStats';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useLocalSendStore } from '@/store/localsendStore';
-import { isTauriAppPlatform } from '@/services/environment';
+import { hasLocalSend, isNimiDesktop } from '@/services/localsend/platform';
 import { recordFlow } from '@/services/sync/dataFlow/log';
 import { ingestFile } from '@/services/ingestService';
 import { isNearbyPairingAllowed } from '@/utils/access';
@@ -134,6 +134,7 @@ const LocalSendManager: React.FC = () => {
       return translateRef.current(DEFAULT_ALIAS_NAMED_KEY, { name });
     }
     try {
+      if (isNimiDesktop()) return 'Readest';
       const { hostname } = await import('@tauri-apps/plugin-os');
       const name = await hostname();
       if (name) return name;
@@ -147,7 +148,7 @@ const LocalSendManager: React.FC = () => {
   // The service intentionally survives unmounts (route changes); only the
   // preference toggle stops it.
   const syncServiceState = useCallback(async () => {
-    if (!isTauriAppPlatform() || !appService) return;
+    if (!hasLocalSend() || !appService) return;
     try {
       if (isLocalSendEnabled()) {
         if (appService.isAndroidApp) await setMulticastLock(true).catch(() => {});
@@ -183,7 +184,7 @@ const LocalSendManager: React.FC = () => {
   // within a few seconds; returning to the foreground re-announces us at once.
   // This is presence only - the service keeps running, nothing disconnects.
   useEffect(() => {
-    if (!isTauriAppPlatform()) return;
+    if (!hasLocalSend()) return;
     const sync = async () => {
       if (!isLocalSendEnabled()) return;
       const visible = document.visibilityState === 'visible';
@@ -214,7 +215,7 @@ const LocalSendManager: React.FC = () => {
   // alias). The settings form dispatches 'localsend-alias-changed' for this.
   useEffect(() => {
     const onAliasChanged = async () => {
-      if (!isTauriAppPlatform() || !isLocalSendEnabled()) return;
+      if (!hasLocalSend() || !isLocalSendEnabled()) return;
       try {
         await stopLocalSend();
       } catch {
@@ -261,6 +262,7 @@ const LocalSendManager: React.FC = () => {
           setSendFiles([
             {
               path: resolvedPath,
+              ...(isNimiDesktop() ? { file: await appService.openFile(tempFileName, 'Temp') } : {}),
               fileName: result.filename,
               mimeType: READEST_PACK_MIME,
             },
@@ -301,9 +303,18 @@ const LocalSendManager: React.FC = () => {
       if (!owned || !appService) return;
       if (payload.error || !payload.path) return; // failures are summarized on receive-end
       try {
+        const incoming = isNimiDesktop()
+          ? await (await import('@/services/localsend/service')).readReceivedBook(
+              payload.path,
+              payload.fileName,
+            )
+          : payload.path;
         if (isReadestPackFile(payload.fileName)) {
           try {
-            const raw = await appService.readFile(payload.path, 'None', 'binary');
+            const raw =
+              typeof incoming === 'string'
+                ? await appService.readFile(incoming, 'None', 'binary')
+                : await incoming.arrayBuffer();
             const pack = typeof raw === 'string' ? null : await extractCollectionPack(raw);
             if (!pack) throw new Error('Not a readable Readest pack');
             const { getGroupId, getGroupName, updateBooks } = useLibraryStore.getState();
@@ -351,14 +362,14 @@ const LocalSendManager: React.FC = () => {
               );
             }
           } finally {
-            await appService.deleteFile(payload.path, 'None').catch(() => {});
+            if (!isNimiDesktop()) await appService.deleteFile(payload.path, 'None').catch(() => {});
           }
           return;
         }
 
         const { library } = useLibraryStore.getState();
         const book = await ingestFile(
-          { file: payload.path, books: library, forceCopy: true },
+          { file: incoming, books: library, forceCopy: true },
           {
             appService,
             settings: useSettingsStore.getState().settings,
@@ -371,7 +382,7 @@ const LocalSendManager: React.FC = () => {
           bookTitle: book?.title ?? payload.fileName,
           count: book ? 1 : 0,
         });
-        await appService.deleteFile(payload.path, 'None').catch(() => {});
+        if (!isNimiDesktop()) await appService.deleteFile(payload.path, 'None').catch(() => {});
       } catch (err) {
         console.error('LocalSend import failed:', err);
         recordFlow({ ...BOOK_RECEIVED, bookTitle: payload.fileName, error: errorText(err) });
@@ -385,11 +396,11 @@ const LocalSendManager: React.FC = () => {
   // every unlisten; the effect is allowed to re-run (no one-shot guards, see
   // useAppUrlIngress for the strict-mode rationale).
   useEffect(() => {
-    if (!isTauriAppPlatform() || !appService) return;
+    if (!hasLocalSend() || !appService) return;
     let disposed = false;
     const unlisteners: Promise<() => void>[] = [];
     const subscribe = async () => {
-      const { listen } = await import('@tauri-apps/api/event');
+      const { listenLocalSend: listen } = await import('@/services/localsend/service');
       if (disposed) return;
       const store = () => useLocalSendStore.getState();
       unlisteners.push(
@@ -527,7 +538,7 @@ const LocalSendManager: React.FC = () => {
     })();
   }, [pendingRequest, pairingEntitled, toast, _, haptic]);
 
-  if (!isTauriAppPlatform()) return null;
+  if (!hasLocalSend()) return null;
 
   const showRequestDialog =
     pendingRequest &&

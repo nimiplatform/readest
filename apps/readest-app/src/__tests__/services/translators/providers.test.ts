@@ -1410,69 +1410,9 @@ describe('provider registry availability handling', () => {
   // each test would re-evaluate the full import chain and churn module
   // state for no benefit.
 
-  it('keeps yandex in getTranslators() so the UI can render it', async () => {
-    const { getTranslators } = await import('@/services/translators/providers');
-    const names = getTranslators().map((t) => t.name);
-    expect(names).toContain('yandex');
-  });
-
-  it('requires authentication for yandex only in web builds', async () => {
-    const { getTranslator, isTranslatorAvailable } = await import(
-      '@/services/translators/providers'
-    );
-    const yandex = getTranslator('yandex')!;
-
-    vi.mocked(isTauriAppPlatform).mockReturnValue(false);
-    expect(isTranslatorAvailable(yandex, false, false)).toBe(false);
-    expect(isTranslatorAvailable(yandex, true, false)).toBe(true);
-
-    vi.mocked(isTauriAppPlatform).mockReturnValue(true);
-    expect(isTranslatorAvailable(yandex, false, false)).toBe(true);
-  });
-
-  it('isTranslatorAvailable returns false for disabled providers', async () => {
-    const { isTranslatorAvailable } = await import('@/services/translators/providers');
-    const disabled = { name: 'x', label: 'X', disabled: true, translate: async () => [] };
-    expect(isTranslatorAvailable(disabled, true, true)).toBe(false);
-    expect(isTranslatorAvailable(disabled, false, false)).toBe(false);
-  });
-
-  it('isTranslatorAvailable returns false for authRequired without token', async () => {
-    const { isTranslatorAvailable } = await import('@/services/translators/providers');
-    const authed = { name: 'x', label: 'X', authRequired: true, translate: async () => [] };
-    expect(isTranslatorAvailable(authed, false, false)).toBe(false);
-    expect(isTranslatorAvailable(authed, true, false)).toBe(true);
-  });
-
-  it('isTranslatorAvailable returns false when quota is exceeded', async () => {
-    const { isTranslatorAvailable } = await import('@/services/translators/providers');
-    const exhausted = { name: 'x', label: 'X', quotaExceeded: true, translate: async () => [] };
-    expect(isTranslatorAvailable(exhausted, true, false)).toBe(false);
-  });
-
-  it('getTranslatorDisplayLabel returns the plain label for healthy providers', async () => {
-    const { getTranslator, getTranslatorDisplayLabel } = await import(
-      '@/services/translators/providers'
-    );
-    const google = getTranslator('google')!;
-    expect(getTranslatorDisplayLabel(google, true, false, (s) => s)).toBe('Google Translate');
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Inline-markup capability (#1582)
-// ---------------------------------------------------------------------------
-describe('preservesMarkup capability', () => {
-  it('is enabled only for providers verified against their live API', async () => {
-    const { getTranslators } = await import('@/services/translators');
-    const capable = getTranslators()
-      .filter((translator) => translator.preservesMarkup)
-      .map((translator) => translator.name)
-      .sort();
-    // Bing/Azure and Google both reposition inline tags onto the matching
-    // words. DeepL must stay out: it drops <em> outright and empties <b> when a
-    // sentence also carries <i>, so markup would claim formatting that is not
-    // there. Yandex is simply unverified.
-    expect(capable).toEqual(['azure', 'google']);
+  it('resolves retired selections to the Runtime translator', async () => {
+    const { getTranslators, getTranslator } = await import('@/services/translators/providers');
+    expect(getTranslators().map((provider) => provider.name)).toEqual(['custom:nimi']);
+    expect(getTranslator('yandex')).toBe(getTranslator('google'));
   });
 });

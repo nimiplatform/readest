@@ -1,0 +1,139 @@
+app_id: io.github.nimiplatform.readest
+public_slug: readest
+display_name: Readest
+version: 0.12.26
+profile: standalone
+manifest_role: submitted-input
+app_access:
+  - runtime.consume
+  - integration.provide
+  - integration.consume
+capability_contract_refs:
+  - text.generate
+  - text.embed
+  - audio.synthesize
+required_standardized_feature_refs: []
+local_development:
+  electron:
+    renderer_origin: http://127.0.0.1:5787
+    host_source_directory: src-electron
+  web:
+    origin: https://readest.localhost:4486
+    redirect_uri: https://readest.localhost:4486/
+    client_id: io.github.nimiplatform.readest.web.dev
+    command: pnpm run dev:web-renderer
+storage_policy:
+  kind: app-owned-os-storage
+  os_storage_disclosure:
+    - path_pattern: Nimi-assigned Electron profile, including browser database and book files
+      purpose: Keep the local library, annotations, reading progress, settings and reading assistant indexes.
+      expected_size_band: From megabytes to gigabytes depending on imported books and audiobooks.
+    - path_pattern: User-selected export destinations
+      purpose: Save exported books, notes and narration to a destination the reader selects.
+      expected_size_band: From kilobytes for notes to hundreds of megabytes for media.
+safety_profile:
+  intended_audience: general
+  content_descriptors: [unmoderated-shared-content]
+  ai:
+    direct_interaction: true
+    interaction_notice: absent
+    risk_features: []
+    subject_notice: not-applicable
+    outputs:
+      - modality: text
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: absent
+        export_visible_marking: absent
+        machine_readable_marking: absent
+      - modality: audio
+        exposure: exportable
+        publication_control: not-applicable
+        in_product_notice: absent
+        export_visible_marking: absent
+        machine_readable_marking: absent
+  data_practices:
+    publisher_direct_external_network: true
+    telemetry: [usage-analytics, crash-diagnostics]
+    third_party_account: optional
+    user_content_sharing: public
+    commercial_features: [purchase, subscription]
+    sensitive_data_categories: []
+  high_impact_decision_uses: []
+metadata:
+  summary: Read ebooks, annotate passages, and return to the text behind your reading notes.
+  icon: apps/readest-app/src-tauri/icons/icon.png
+  release_notes: RELEASE_NOTES.md
+  author: Bilingify LLC and Readest contributors
+  homepage_url: https://github.com/nimiplatform/readest
+  support_url: https://github.com/nimiplatform/readest/issues
+  storefront:
+    schema_version: 2
+    default_locale: en
+    primary_genre: research-learning
+    secondary_genres: []
+    tag_ids: [learning, notes, research, translation, voice]
+    brand:
+      accent_color: '#99582A'
+      surface_tone: light
+    locales:
+      en:
+        display_name: Readest
+        tagline: Read closely, mark a passage and find it again.
+        summary: Bring your ebooks into a personal library. Read at your own pace, collect passages and follow your notes back to the page.
+        highlights:
+          - id: annotate
+            title: Keep a thought beside the text
+            description: Highlight a sentence and add a note while its context is still on the page.
+            showcase_id: annotations
+          - id: layout
+            title: Settle into a chapter
+            description: Adjust type, spacing and the reading theme for a long session.
+            showcase_id: night
+      zh:
+        display_name: Readest 阅读器
+        tagline: 读到心动的一句，随手记下，再回原文。
+        summary: 将电子书导入个人书库，自选字号与版式阅读，把高亮和笔记留在对应的段落旁。
+        introduction_file: NIMI_APP.zh.md
+        highlights:
+          - id: annotate
+            title: 把想法写在原文旁
+            description: 选中一句话加上高亮和笔记，再从批注列表回到当时读到的位置。
+            showcase_id: annotations
+          - id: layout
+            title: 让页面适合此刻的光线
+            description: 调整字号与行距，在长篇阅读中切换浅色或深色主题。
+            showcase_id: night
+    media:
+      capsule_wide:
+        default: assets/storefront/capsule.webp
+        alt: { en: Readest with its open-book emblem, zh: Readest 名称与翻开的书本图标 }
+      hero_banner:
+        default: assets/storefront/hero.webp
+        alt: { en: Readest and the annotated pages of a book, zh: Readest 和带有高亮批注的书页 }
+        focal_point: { x: 0.65, y: 0.5 }
+      showcase:
+        - id: alice
+          kind: poster
+          default: assets/storefront/alice.webp
+          target_carrier: desktop
+          is_fictional_sample: false
+          title: { en: Open a chapter, zh: 翻开第一章 }
+          caption: { en: Alice’s Adventures in Wonderland in the Nimi desktop reader with the table of contents open., zh: 在 Nimi 桌面版打开《爱丽丝漫游奇境》的第一章，在左侧目录查看当前位置。 }
+          alt: { en: Chapter one of Alice beside the reader’s chapter list, zh: 爱丽丝第一章的双栏正文与左侧章节列表 }
+        - id: annotations
+          kind: poster
+          default: assets/storefront/annotations.webp
+          target_carrier: desktop
+          is_fictional_sample: false
+          title: { en: Highlights in context, zh: 在上下文中查看高亮 }
+          caption: { en: The upstream Readest desktop reader with highlighted passages and the annotations list., zh: Readest 上游桌面阅读器中的高亮段落和批注列表。 }
+          alt: { en: A two-column page with yellow highlights and a notes sidebar, zh: 双栏书页中的黄色高亮和左侧批注 }
+        - id: night
+          kind: poster
+          default: assets/storefront/night.webp
+          target_carrier: desktop
+          is_fictional_sample: false
+          title: { en: Night reading, zh: 夜间阅读 }
+          caption: { en: The upstream Readest desktop reader with a dark theme and chapter navigation., zh: Readest 上游桌面阅读器中的深色书页与章节导航。 }
+          alt: { en: German text in two columns beside a chapter list, zh: 深色背景下的德文双栏书页和章节列表 }

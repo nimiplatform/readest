@@ -36,7 +36,6 @@ vi.mock('@/services/localsend/sounds', () => ({
 vi.mock('@/services/ingestService', () => ({ ingestFile: vi.fn() }));
 vi.mock('@/services/localsend/bookFile', () => ({ resolveBookSendFile: vi.fn() }));
 vi.mock('@tauri-apps/plugin-haptics', () => ({ impactFeedback: vi.fn(async () => {}) }));
-vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn(async () => () => {}) }));
 
 const startLocalSend = vi.fn(async (_alias: string, _deviceModel: string) => ({
   running: true,
@@ -52,6 +51,7 @@ const setLocalSendDiscoverable = vi.fn(async (_active: boolean) => {});
 const isLocalSendAlive = vi.fn(async () => true);
 
 vi.mock('@/services/localsend/service', () => ({
+  listenLocalSend: async () => () => {},
   startLocalSend: (alias: string, deviceModel: string) => startLocalSend(alias, deviceModel),
   stopLocalSend: () => stopLocalSend(),
   setLocalSendDiscoverable: (active: boolean) => setLocalSendDiscoverable(active),

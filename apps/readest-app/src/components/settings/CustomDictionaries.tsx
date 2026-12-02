@@ -485,7 +485,7 @@ const CustomDictionaries: React.FC<CustomDictionariesProps> = ({ onBack }) => {
           disabled: !contextTranslator,
           reason:
             hasPremium && !contextTranslator
-              ? _('Add an OpenAI-compatible translator in Custom Translators to use it.')
+              ? _('Check the text model in Nimi and your reading plan.')
               : undefined,
         });
         continue;

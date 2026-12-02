@@ -32,6 +32,12 @@ export function renderNovelPage(
   const result = pending.then(async () => {
     signal?.throwIfAborted();
     assertNovelUrlAllowed(url);
+    if (process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop') {
+      const { invokeShell } = await import('@nimiplatform/kit/shell/renderer/bridge');
+      const page = await invokeShell<FetchedPage>('readest.browser.render', { url });
+      signal?.throwIfAborted();
+      return page;
+    }
     let html: string;
     try {
       html = await invoke<string>('clip_url', {

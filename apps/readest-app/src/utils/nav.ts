@@ -64,6 +64,11 @@ export const showReaderWindow = (
   const ids = bookIds.join(BOOK_IDS_SEPARATOR);
   const params = new URLSearchParams(queryParams || '');
   params.set('ids', ids);
+  if (process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop') {
+    return import('@nimiplatform/kit/shell/renderer/bridge').then(({ invokeShell }) =>
+      invokeShell<void>('readest.window.openReader', { query: params.toString() }),
+    );
+  }
   const url = `/reader?${params.toString()}`;
   return createReaderWindow(appService, url);
 };
@@ -119,7 +124,7 @@ export const navigateToReader = (
   const ids = bookIds.join(BOOK_IDS_SEPARATOR);
   const navigate = (url: string) =>
     navOptions?.replace ? router.replace(url, navOptions) : router.push(url, navOptions);
-  if (isWebAppPlatform() && !isPWA()) {
+  if (isWebAppPlatform() && !isPWA() && !process.env['NEXT_PUBLIC_NIMI_CARRIER']) {
     navigate(`/reader/${ids}${queryParams ? `?${queryParams}` : ''}`);
   } else {
     const params = new URLSearchParams(queryParams || '');
@@ -210,6 +215,13 @@ export const closeReaderWindowOrGoToLibrary = async (
   appService: AppService | null,
   router: ReturnType<typeof useRouter>,
 ) => {
+  if (
+    process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop' &&
+    new URLSearchParams(location.search).get('readerWindow') === '1'
+  ) {
+    const { invokeShell } = await import('@nimiplatform/kit/shell/renderer/bridge');
+    if (await invokeShell<boolean>('readest.window.returnToLibrary')) return;
+  }
   if (isTauriAppPlatform() && appService?.hasWindow) {
     const currentWindow = getCurrentWindow();
     if (currentWindow.label !== 'main') {

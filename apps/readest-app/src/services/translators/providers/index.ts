@@ -1,51 +1,10 @@
-import { useCustomTranslatorStore } from '@/store/customTranslatorStore';
-import { TranslationProvider } from '../types';
-import { createCustomTranslator } from '../custom';
-import { deeplProvider } from './deepl';
-import { azureProvider } from './azure';
-import { googleProvider } from './google';
-import { yandexProvider } from './yandex';
+import { readingTranslator } from '../custom';
+import type { TranslationProvider } from '../types';
 
-function createTranslator<T extends string>(
-  name: T,
-  implementation: TranslationProvider,
-): TranslationProvider & { name: T } {
-  if (name !== implementation.name) {
-    throw Error(
-      `Translator name "${name}" does not match implementation name "${implementation.name}"`,
-    );
-  }
-  return implementation as TranslationProvider & { name: T };
-}
-
-const deeplTranslator = createTranslator('deepl', deeplProvider);
-const azureTranslator = createTranslator('azure', azureProvider);
-const googleTranslator = createTranslator('google', googleProvider);
-const yandexTranslator = createTranslator('yandex', yandexProvider);
-
-const availableTranslators = [
-  deeplTranslator,
-  azureTranslator,
-  googleTranslator,
-  yandexTranslator,
-  // Add more translators here
-];
-
-/** A built-in name, or `custom:<id>` for a user-configured translator. */
 export type TranslatorName = string;
-
-/** Built-in translators followed by the user's custom ones. */
-export const getTranslators = (): TranslationProvider[] => {
-  const custom = useCustomTranslatorStore
-    .getState()
-    .getAvailableTranslators()
-    .map(createCustomTranslator);
-  return [...availableTranslators, ...custom];
-};
-
-export const getTranslator = (name: TranslatorName): TranslationProvider | undefined => {
-  return getTranslators().find((translator) => translator.name === name);
-};
+export const getTranslators = (): TranslationProvider[] => [readingTranslator];
+// Previously saved service names retain their reading language and prompt.
+export const getTranslator = (_name: TranslatorName): TranslationProvider => readingTranslator;
 
 /**
  * Single source of truth for "can this provider actually be used right now?".

@@ -1,7 +1,7 @@
 export * from './types';
 export * from './TTSClient';
 export * from './WebSpeechClient';
-export * from './EdgeTTSClient';
+export { DEFAULT_SENTENCE_GAP_SEC } from './gap';
 export * from './NativeTTSClient';
 export * from './TTSController';
 export * from './TTSData';

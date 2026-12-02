@@ -62,3 +62,12 @@ apps/readest.koplugin/native/localsend-bin/target/
 
 # scripts/tauri.mjs parks the wry Cargo.lock here during a Linux CEF build
 /Cargo.lock.wry
+
+# Local Nimi references, development packages and build output
+/.nimi/local/
+/dist/
+/dist-web/
+/dist-electron/
+/dist-electron-package/
+apps/readest-app/.next-nimi-*/
+/nimi-web-*.zip

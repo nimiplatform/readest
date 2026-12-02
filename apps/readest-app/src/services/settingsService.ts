@@ -163,9 +163,13 @@ export async function loadSettings(ctx: Context): Promise<SystemSettings> {
     ...getDefaultViewSettings(ctx),
     ...settings.globalViewSettings,
   };
+  const readingAI = settings.aiSettings ?? DEFAULT_AI_SETTINGS;
   settings.aiSettings = {
-    ...DEFAULT_AI_SETTINGS,
-    ...settings.aiSettings,
+    enabled: readingAI.enabled ?? DEFAULT_AI_SETTINGS.enabled,
+    spoilerProtection: readingAI.spoilerProtection ?? DEFAULT_AI_SETTINGS.spoilerProtection,
+    maxContextChunks: readingAI.maxContextChunks ?? DEFAULT_AI_SETTINGS.maxContextChunks,
+    indexingMode: readingAI.indexingMode ?? DEFAULT_AI_SETTINGS.indexingMode,
+    reedy: readingAI.reedy ?? DEFAULT_AI_SETTINGS.reedy,
   };
 
   settings.localBooksDir = await ctx.fs.getPrefix('Books');
