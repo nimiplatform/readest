@@ -2,7 +2,7 @@ import type { NimiLocalAppIntegrationClient } from '@nimiplatform/sdk/app';
 import { resolveBookContentSource } from '@/services/bookContent';
 import type { PcBook } from './library-integration';
 import environmentConfig from '@/services/environment';
-import { getLocalBookFilename } from '@/utils/book';
+import { getFileExtension, getFilename } from '@/utils/path';
 import { BOOK_CHUNK_BYTES, LIBRARY_INTEGRATION } from './library-integration';
 
 const offset = { type: 'integer', minimum: 0 };
@@ -82,10 +82,16 @@ export async function servePcLibrary(
               const source = await resolveBookContentSource(files, book);
               if (source.kind !== 'managed' && source.kind !== 'external') continue;
               if (local++ < input.offset) continue;
+              const storedName = getFilename(source.path);
+              const original = book.originalFilename;
               listed.push({
                 hash: book.hash,
                 title: book.title,
-                filename: book.originalFilename || getLocalBookFilename(book).split('/').pop()!,
+                // A converted import keeps its original name in the catalog, but sends the stored bytes.
+                filename:
+                  original && getFileExtension(original) === getFileExtension(storedName)
+                    ? original
+                    : storedName,
               });
               if (listed.length === 40) break;
             }

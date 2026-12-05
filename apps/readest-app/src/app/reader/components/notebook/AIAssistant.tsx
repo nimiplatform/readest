@@ -9,6 +9,7 @@ import {
   type ThreadHistoryAdapter,
 } from '@assistant-ui/react';
 
+import { useReadestWebView } from '@/services/nimi/web-view';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useBookDataStore } from '@/store/bookDataStore';
@@ -307,9 +308,16 @@ const AIAssistant = ({ bookKey }: AIAssistantProps) => {
 };
 
 const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
+  const disconnected = useReadestWebView()?.scope === null;
   const _ = useTranslation();
   const { appService } = useEnv();
-  const { settings } = useSettingsStore();
+  const { settings, setActiveSettingsItemId, setSettingsDialogOpen, setSettingsDialogBookKey } =
+    useSettingsStore();
+  const openModelSettings = () => {
+    setSettingsDialogBookKey(bookKey);
+    setActiveSettingsItemId('settings.ai');
+    setSettingsDialogOpen(true);
+  };
   const getBookData = useBookDataStore((s) => s.getBookData);
   const getView = useReaderStore((s) => s.getView);
   const bookData = getBookData(bookKey);
@@ -410,7 +418,9 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   if (!aiSettings?.enabled) {
     return (
       <div className='flex h-full items-center justify-center p-4'>
-        <p className='text-muted-foreground text-sm'>{_('Enable AI in Settings')}</p>
+        <button className='btn btn-sm' onClick={openModelSettings}>
+          {_('Enable AI in Settings')}
+        </button>
       </div>
     );
   }
@@ -442,7 +452,12 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
             {indexIssue}
           </p>
         )}
-        <Button onClick={handleIndex} size='sm' className='h-8 text-xs'>
+        {indexIssue && (
+          <Button variant='ghost' size='sm' onClick={openModelSettings}>
+            {_('AI Assistant settings')}
+          </Button>
+        )}
+        <Button disabled={disconnected} onClick={handleIndex} size='sm' className='h-8 text-xs'>
           <BookOpenIcon className='mr-1.5 size-3.5' />
           {_('Start Indexing')}
         </Button>

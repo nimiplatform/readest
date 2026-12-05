@@ -1,3 +1,4 @@
+import { useReadestWebView } from '@/services/nimi/web-view';
 import { eventDispatcher } from '@/utils/event';
 import clsx from 'clsx';
 import { MdContentPaste, MdLanguage, MdMenuBook, MdRssFeed } from 'react-icons/md';
@@ -33,6 +34,7 @@ const ImportMenu: React.FC<ImportMenuProps> = ({
 }) => {
   const _ = useTranslation();
   const { appService } = useEnv();
+  const disconnected = useReadestWebView()?.scope === null;
 
   const handleImportFromFiles = () => {
     onImportBooksFromFiles();
@@ -90,6 +92,7 @@ const ImportMenu: React.FC<ImportMenuProps> = ({
               : _('From PC library')
           }
           Icon={<LuLibrary className='h-5 w-5' />}
+          disabled={disconnected}
           onClick={() => {
             setIsDropdownOpen?.(false);
             eventDispatcher.dispatch('readest-pc-library', {});

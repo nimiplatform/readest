@@ -9,6 +9,7 @@ import {
 import { NimiThemeProvider, TooltipProvider } from '@nimiplatform/kit/ui';
 import { NimiAppChrome } from '@nimiplatform/kit/ui/app-chrome';
 import { attachReadestSession } from '@/services/nimi/session';
+import { ReadestWebViewContext } from '@/services/nimi/web-view';
 import appPackage from '../../package.json';
 
 export default function NimiReaderSession({ children }: { children: ReactNode }) {
@@ -48,8 +49,24 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
       <TooltipProvider>
         <NimiAppSessionProvider session={session}>
           {web ? (
-            <NimiAppAccessGate title='Readest' language={language} webApp={{}} retainWebView>
-              {() => children}
+            <NimiAppAccessGate
+              title='Readest'
+              language={language}
+              webApp={{
+                iconUrl: '/icon.png',
+                description:
+                  language === 'zh'
+                    ? '打开电子书，批注喜欢的段落，或带着问题回到原文。'
+                    : 'Open an ebook, mark a passage, and ask questions about what you read.',
+                introductionUrl: '/apps/readest',
+              }}
+              retainWebView
+            >
+              {(view) => (
+                <ReadestWebViewContext.Provider value={view}>
+                  {children}
+                </ReadestWebViewContext.Provider>
+              )}
             </NimiAppAccessGate>
           ) : (
             <>

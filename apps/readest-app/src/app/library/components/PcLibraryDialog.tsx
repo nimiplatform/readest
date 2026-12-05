@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Dialog from '@/components/Dialog';
 import { useTranslation } from '@/hooks/useTranslation';
-import { getReadestNimiScope } from '@/services/nimi/session';
+import { useReadestWebView } from '@/services/nimi/web-view';
 import {
   getPcBooks,
   LIBRARY_INTEGRATION,
@@ -19,13 +19,7 @@ export default function PcLibraryDialog({
   onImport(file: File): Promise<void>;
 }) {
   const _ = useTranslation();
-  const [scope] = useState(() => {
-    try {
-      return getReadestNimiScope();
-    } catch {
-      return null;
-    }
-  });
+  const scope = useReadestWebView()?.scope;
   const transfer = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => transfer.current?.abort(), []);
   const [targets, setTargets] = useState<Array<{ targetRef: string; displayName: string }>>([]);
@@ -34,11 +28,16 @@ export default function PcLibraryDialog({
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   useEffect(() => {
+    setTargets([]);
+    choose('');
+    setBooks([]);
     if (!scope) {
       setError(_('Connect to Nimi Home to browse a PC library.'));
       setBusy(false);
       return;
     }
+    setBusy(true);
+    setError('');
     let active = true;
     void scope.client.integration
       .listCatalog()

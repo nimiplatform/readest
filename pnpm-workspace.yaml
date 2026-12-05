@@ -90,8 +90,3 @@ overrides:
   source-map-js: '>=1.2.2 <2'
   '@emnapi/core': 1.8.1
   '@emnapi/runtime': 1.8.1
-  '@nimiplatform/sdk': file:../../../nimi/.nimi/local/pc-wave-tarballs/nimiplatform-sdk-0.24.0-rc.19.tgz
-  '@nimiplatform/kit': file:../../../nimi/.nimi/local/pc-wave-tarballs/nimiplatform-kit-0.24.0-rc.31.tgz
-  '@nimiplatform/app-tools': file:../../../nimi/.nimi/local/pc-wave-tarballs/nimiplatform-app-tools-0.16.0-rc.36.tgz
-  '@nimiplatform/sdk-adapter-vercel-ai': file:../../../nimi/.nimi/local/pc-wave-tarballs/nimiplatform-sdk-adapter-vercel-ai-0.8.0-rc.8.tgz
-  '@nimiplatform/kit-protected-local-darwin-arm64': file:../../../nimi/.nimi/local/pc-wave-tarballs/nimiplatform-kit-protected-local-darwin-arm64-0.24.0-rc.31.tgz

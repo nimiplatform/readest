@@ -19,7 +19,13 @@ interface NotebookTabInfo {
 
 export const getNotebookTabs = (_: TranslationFunc): Record<NotebookTab, NotebookTabInfo> => ({
   notes: { label: _('Notes'), icon: PiNotePencil, title: _('Notebook'), titleIcon: RiQuillPenLine },
-  ai: { label: _('AI'), icon: PiRobot, title: _('AI Assistant'), titleIcon: PiRobot },
+  ai: {
+    label: _('AI'),
+    icon: PiRobot,
+    title: _('AI Assistant'),
+    titleIcon: PiRobot,
+    settings: { id: 'settings.ai', label: _('AI Assistant settings') },
+  },
   dictionary: {
     label: _('Dictionary'),
     icon: LuBookA,

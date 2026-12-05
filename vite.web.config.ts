@@ -1,17 +1,13 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { defineConfig, loadEnv, mergeConfig, type Plugin } from 'vite';
 import { nimiWebViteConfig } from '@nimiplatform/app-tools/web';
-import { buildReader, prepareReaderAssets, root } from './scripts/readest-renderer.mjs';
+import { buildReader, root } from './scripts/readest-renderer.mjs';
 
-const product = path.join(root, 'apps/readest-app');
-const requireProduct = createRequire(path.join(product, 'package.json'));
 const input = 'virtual:readest-export';
 
-// Next owns the product's routes and rendering. Vite owns the official HTTPS
-// coordination middleware and emits the versioned, immutable release archive.
+// Package the static Next reader with the versioned hosted-Web assets.
 export default defineConfig(({ command, mode }) => {
   const source = nimiWebViteConfig({
     credentialMode: 'same-origin-cookie',
@@ -29,25 +25,6 @@ export default defineConfig(({ command, mode }) => {
     },
     load(id) {
       if (id === '\0' + input) return 'export {}';
-    },
-    async configureServer(server) {
-      await prepareReaderAssets();
-      process.env.NEXT_PUBLIC_NIMI_CARRIER = 'web';
-      process.env.NEXT_PUBLIC_APP_PLATFORM = 'web';
-      process.env.NIMI_READER_WEB_CONFIG = config;
-      const next = requireProduct('next');
-      const app = next({ dev: true, webpack: true, dir: product, hostname: '127.0.0.1' });
-      await app.prepare();
-      const serve = app.getRequestHandler();
-      server.httpServer?.once('close', () => void app.close());
-      server.middlewares.use((req, res, nextMiddleware) => {
-        if (new URL(req.url || '/', 'http://localhost').pathname.startsWith('/api/')) {
-          res.statusCode = 404;
-          res.end();
-          return;
-        }
-        void serve(req, res).catch(nextMiddleware);
-      });
     },
     async generateBundle(_, bundle) {
       for (const [key, output] of Object.entries(bundle)) {

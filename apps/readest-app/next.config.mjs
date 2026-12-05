@@ -25,6 +25,8 @@ const standaloneOutput = !exportOutput && process.env['BUILD_STANDALONE'] === 't
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // A supervised Web sign-in callback contains a one-time code in its query.
+  ...(isDev && nimiCarrier === 'web' ? { logging: { incomingRequests: false } } : {}),
   // Ensure Next.js uses SSG instead of SSR
   // https://nextjs.org/docs/pages/building-your-application/deploying/static-exports
   // The Docker production image opts into a self-contained `.next/standalone`
@@ -82,6 +84,18 @@ const nextConfig = {
   serverExternalPackages: ['isows'],
   allowedDevOrigins: ['192.168.2.120'],
   webpack: (config, { isServer, webpack }) => {
+    if (isDev && nimiCarrier === 'web') {
+      // The mobile/desktop outputs and local acceptance profiles can contain many gigabytes.
+      // They are not reader sources and change independently while this dev server runs.
+      config.watchOptions = {
+        ...config.watchOptions,
+        ignored: /(?:^|[\\/])(?:node_modules|\.git|\.next(?:-nimi-(?:desktop|web))?|\.nimi[\\/]local|dist-web|dist-electron-package|target)(?:[\\/]|$)/,
+      };
+      // Keep the on-disk compiler cache, but allow webpack to release large backing buffers.
+      if (config.cache?.type === 'filesystem') {
+        config.cache = { ...config.cache, allowCollectingMemory: true, compression: false };
+      }
+    }
     if (nimiCarrier && !isServer) {
       config.module.rules.push({
         test: /(?:[\\/]@zip\.js[\\/]zip\.js[\\/]lib[\\/]zip-core-base\.js|[\\/]pdfjs-dist[\\/]legacy[\\/]build[\\/]pdf\.min\.mjs)$/,

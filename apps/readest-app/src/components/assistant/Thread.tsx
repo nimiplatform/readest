@@ -26,6 +26,8 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 
+import { useReadestWebView } from '@/services/nimi/web-view';
+import { useTranslation } from '@/hooks/useTranslation';
 import { MarkdownText } from './MarkdownText';
 import { Button } from '@/components/ui/button';
 import {
@@ -109,6 +111,7 @@ export const Thread: FC<ThreadProps> = ({
   isLoadingHistory = false,
   hasActiveConversation = false,
 }) => {
+  const _ = useTranslation();
   const viewportRef = useRef<HTMLDivElement>(null);
   const isInitialMount = useRef(true);
   const messageCount = useThread((t) => t.messages.length);
@@ -170,9 +173,11 @@ export const Thread: FC<ThreadProps> = ({
             <div className='bg-base-content/10 mb-4 rounded-full p-3'>
               <BookOpenIcon className='text-base-content size-6' />
             </div>
-            <h3 className='text-base-content mb-1 text-sm font-medium'>Ask about this book</h3>
+            <h3 className='text-base-content mb-1 text-sm font-medium'>
+              {_('Ask about this book')}
+            </h3>
             <p className='text-base-content/60 mb-4 text-xs'>
-              Get answers based on the book content
+              {_('Get answers based on the book content')}
             </p>
             <Composer onClear={onClear} onResetIndex={onResetIndex} />
           </div>
@@ -201,7 +206,7 @@ export const Thread: FC<ThreadProps> = ({
               }}
             />
             <p className='text-base-content/40 mx-auto w-full p-1 text-center text-[10px]'>
-              AI can make mistakes. Verify with the book.
+              {_('AI can make mistakes. Verify with the book.')}
             </p>
             <div
               className={cn('shrink transition-all duration-300', getSpacerHeight())}
@@ -224,6 +229,8 @@ interface ComposerProps {
 }
 
 const Composer: FC<ComposerProps> = ({ onClear, onResetIndex }) => {
+  const disconnected = useReadestWebView()?.scope === null;
+  const _ = useTranslation();
   const isEmpty = useAssistantState((s) => s.composer.isEmpty);
   const isRunning = useAssistantState((s) => s.thread.isRunning);
 
@@ -240,7 +247,7 @@ const Composer: FC<ComposerProps> = ({ onClear, onResetIndex }) => {
               type='button'
               onClick={onClear}
               className='text-base-content hover:bg-base-300 mb-0.5 flex size-7 shrink-0 items-center justify-center rounded-full transition-colors'
-              aria-label='Clear chat'
+              aria-label={_('Clear chat')}
             >
               <Trash2Icon className='size-3.5' />
             </button>
@@ -251,21 +258,27 @@ const Composer: FC<ComposerProps> = ({ onClear, onResetIndex }) => {
               type='button'
               onClick={onResetIndex}
               className='text-base-content hover:bg-base-300 mb-0.5 flex size-7 shrink-0 items-center justify-center rounded-full transition-colors'
-              title='Re-index book'
-              aria-label='Re-index book'
+              disabled={disconnected}
+              title={_('Re-index book')}
+              aria-label={_('Re-index book')}
             >
               <RefreshCwIcon className='size-3.5' />
             </button>
           )}
 
           <ComposerPrimitive.Input
-            placeholder='Ask about this book...'
+            placeholder={_('Ask about this book...')}
+            submitOnEnter={!disconnected}
             rows={1}
             className='text-base-content placeholder:text-base-content/40 my-1 h-5 max-h-[200px] min-w-0 flex-1 resize-none bg-transparent text-sm leading-5 outline-hidden'
           />
 
           <div className='bg-base-content text-base-100 relative mb-0.5 size-7 shrink-0 rounded-full'>
-            <ComposerPrimitive.Send className='absolute inset-0 flex items-center justify-center transition-all duration-300 ease-out group-data-[empty=true]/composer:scale-0 group-data-[running=true]/composer:scale-0 group-data-[empty=true]/composer:opacity-0 group-data-[running=true]/composer:opacity-0'>
+            <ComposerPrimitive.Send
+              disabled={disconnected}
+              aria-label={_('Send')}
+              className='absolute inset-0 flex items-center justify-center transition-all duration-300 ease-out group-data-[empty=true]/composer:scale-0 group-data-[running=true]/composer:scale-0 group-data-[empty=true]/composer:opacity-0 group-data-[running=true]/composer:opacity-0'
+            >
               <ArrowUpIcon className='size-3.5' />
             </ComposerPrimitive.Send>
 
@@ -290,6 +303,8 @@ interface AssistantMessageProps {
 }
 
 const AssistantMessage: FC<AssistantMessageProps> = ({ sources = [], onSourceClick }) => {
+  const _ = useTranslation();
+  const disconnected = useReadestWebView()?.scope === null;
   return (
     <MessagePrimitive.Root className='group/message animate-in fade-in slide-in-from-bottom-1 relative mx-auto mb-1 flex w-full flex-col pb-0.5 duration-200'>
       <div className='flex flex-col items-start'>
@@ -309,7 +324,7 @@ const AssistantMessage: FC<AssistantMessageProps> = ({ sources = [], onSourceCli
                     <button
                       type='button'
                       className='text-base-content/40 hover:bg-base-200 hover:text-base-content flex size-6 items-center justify-center rounded-full transition-colors'
-                      aria-label='View sources'
+                      aria-label={_('View sources')}
                     >
                       <BookOpenIcon className='size-3' />
                     </button>
@@ -319,7 +334,7 @@ const AssistantMessage: FC<AssistantMessageProps> = ({ sources = [], onSourceCli
                     className='bg-base-100 border-base-content/10 w-80 p-2'
                   >
                     <div className='text-base-content/60 mb-2 px-1 text-[11px] font-semibold'>
-                      Sources from book
+                      {_('Sources from book')}
                     </div>
                     <div className='flex flex-col gap-1.5'>
                       {sources.map((source, i) => {
@@ -361,7 +376,10 @@ const AssistantMessage: FC<AssistantMessageProps> = ({ sources = [], onSourceCli
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
-              <ActionBarPrimitive.Reload className='text-base-content/40 hover:bg-base-200 hover:text-base-content flex size-6 items-center justify-center rounded-full transition-colors'>
+              <ActionBarPrimitive.Reload
+                disabled={disconnected}
+                className='text-base-content/40 hover:bg-base-200 hover:text-base-content flex size-6 items-center justify-center rounded-full transition-colors'
+              >
                 <RefreshCwIcon className='size-3' />
               </ActionBarPrimitive.Reload>
               <ActionBarPrimitive.Copy className='text-base-content/40 hover:bg-base-200 hover:text-base-content flex size-6 items-center justify-center rounded-full transition-colors'>
@@ -413,17 +431,21 @@ const UserMessage: FC = () => {
 };
 
 const EditComposer: FC = () => {
+  const disconnected = useReadestWebView()?.scope === null;
   return (
     <MessagePrimitive.Root className='mx-auto flex w-full flex-col py-2'>
       <ComposerPrimitive.Root className='border-base-content/10 bg-base-200 ml-auto flex w-full max-w-[90%] flex-col overflow-hidden rounded-2xl border'>
-        <ComposerPrimitive.Input className='text-base-content min-h-10 w-full resize-none bg-transparent p-3 text-sm outline-hidden' />
+        <ComposerPrimitive.Input
+          submitOnEnter={!disconnected}
+          className='text-base-content min-h-10 w-full resize-none bg-transparent p-3 text-sm outline-hidden'
+        />
         <div className='mx-2 mb-2 flex items-center gap-1.5 self-end'>
           <ComposerPrimitive.Cancel asChild>
             <Button variant='ghost' size='sm' className='h-7 px-2 text-xs'>
               Cancel
             </Button>
           </ComposerPrimitive.Cancel>
-          <ComposerPrimitive.Send asChild>
+          <ComposerPrimitive.Send disabled={disconnected} asChild>
             <Button size='sm' className='h-7 px-2 text-xs'>
               Update
             </Button>

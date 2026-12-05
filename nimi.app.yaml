@@ -113,6 +113,14 @@ metadata:
         alt: { en: Readest and the annotated pages of a book, zh: Readest 和带有高亮批注的书页 }
         focal_point: { x: 0.65, y: 0.5 }
       showcase:
+        - id: book-chat
+          kind: poster
+          default: assets/storefront/book-chat.webp
+          target_carrier: hosted-web
+          is_fictional_sample: true
+          title: { en: Ask about a passage, zh: 带着问题读原文 }
+          caption: { en: The browser reader compares an answer about the harbor flag with the bookmarked page from the sample book Harbor Signals., zh: 在浏览器里打开示例书《Harbor Signals》，对照加了书签的原文核对助手对港口信号旗的回答。 }
+          alt: { en: A bookmarked page about the saffron flag beside a reading assistant response quoting the passage, zh: 书页中记录了藏红花色三角旗的用途，旁边的阅读助手引用了同一段话 }
         - id: alice
           kind: poster
           default: assets/storefront/alice.webp
