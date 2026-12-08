@@ -22,6 +22,7 @@
     "dev:renderer": "node scripts/readest-renderer.mjs dev desktop",
     "dev:web": "nimi-app dev --platform web",
     "dev:web-renderer": "node --max-old-space-size=12288 scripts/readest-web-dev.mjs",
+    "build:web": "vite build --config vite.web.config.ts --mode web",
     "build:web:release": "vite build --config vite.web.config.ts --mode web-release",
     "test:app": "pnpm --filter @readest/readest-app run setup-pdfjs && pnpm --filter @readest/readest-app test --run",
     "build:electron": "node scripts/build-localsend.mjs && tsc -p tsconfig.electron.json && node scripts/bundle-electron-preload.mjs",
@@ -47,7 +48,7 @@
     "typescript": "^5",
     "vite": "^8.3.8",
     "yaml": "^2.9.1",
-    "@nimiplatform/app-tools": "0.16.0-rc.37",
+    "@nimiplatform/app-tools": "^0.16.0-rc.37",
     "@nimiplatform/nimi-coding": "0.7.1"
   },
   "lint-staged": {
@@ -58,8 +59,9 @@
   "dependencies": {
     "react": "19.2.9",
     "react-dom": "19.2.9",
-    "@nimiplatform/sdk": "0.24.0-rc.20",
-    "@nimiplatform/kit": "0.24.0-rc.32"
+    "@nimiplatform/app-shell": "^0.24.0-rc.32",
+    "@nimiplatform/sdk": "^0.24.0-rc.20",
+    "@nimiplatform/kit": "^0.24.0-rc.32"
   },
   "version": "0.12.26",
   "type": "module",
