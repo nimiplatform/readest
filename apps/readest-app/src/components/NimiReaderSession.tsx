@@ -1,89 +1,98 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import {
-  NimiAppAccessGate,
-  NimiAppSessionProvider,
-  type NimiAppSession,
-} from '@nimiplatform/kit/auth/app';
+import type { NimiAppWebView, NimiShellElement } from '@nimiplatform/app-shell';
 import { NimiThemeProvider, TooltipProvider } from '@nimiplatform/kit/ui';
 import { NimiAppChrome } from '@nimiplatform/kit/ui/app-chrome';
-import { attachReadestSession } from '@/services/nimi/session';
+import { attachReadestShell } from '@/services/nimi/session';
 import { ReadestWebViewContext } from '@/services/nimi/web-view';
 import appPackage from '../../package.json';
 
+function toWebView(shell: NimiShellElement): NimiAppWebView {
+  return {
+    viewKey: shell.snapshot.webView?.viewKey ?? shell.scope?.viewKey ?? 'initial',
+    scope: shell.scope,
+  };
+}
+
 export default function NimiReaderSession({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<NimiAppSession>();
+  const [webView, setWebView] = useState<NimiAppWebView>({ viewKey: 'initial', scope: null });
+  const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string>();
   const web = process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web';
+
   useEffect(() => {
-    let retired = false;
-    let dispose: (() => void) | undefined;
+    const controller = new AbortController();
+    let detachShell: (() => void) | undefined;
+    let disposeEntry: (() => void) | undefined;
+    let removeListeners: (() => void) | undefined;
+
     async function start() {
-      const entry = web
-        ? await import('@/services/nimi/web')
-        : await import('@/services/nimi/desktop');
-      if (retired) return;
-      const current = await entry.createReadestSession();
-      if (retired) {
-        current.dispose();
+      const result =
+        process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web'
+          ? await (await import('@/services/nimi/web')).initReadestWebShell(controller.signal)
+          : await (await import('@/services/nimi/desktop')).initReadestDesktopShell();
+      if (controller.signal.aborted) {
+        result.dispose();
         return;
       }
-      dispose = attachReadestSession(current);
-      setSession(current);
-      await current.start();
+      const { shell } = result;
+      disposeEntry = result.dispose;
+      detachShell = attachReadestShell(shell);
+
+      const sync = () => {
+        setWebView(toWebView(shell));
+      };
+      sync();
+      setReady(true);
+      shell.addEventListener('nimi:ready', sync);
+      shell.addEventListener('nimi:scope-change', sync);
+      shell.addEventListener('nimi:state-change', sync);
+      removeListeners = () => {
+        shell.removeEventListener('nimi:ready', sync);
+        shell.removeEventListener('nimi:scope-change', sync);
+        shell.removeEventListener('nimi:state-change', sync);
+      };
     }
+
     void start().catch((error: unknown) => {
-      if (!retired) setFailure(error instanceof Error ? error.message : String(error));
+      if (!controller.signal.aborted) {
+        setFailure(error instanceof Error ? error.message : String(error));
+      }
     });
+
     return () => {
-      retired = true;
-      dispose?.();
+      controller.abort();
+      removeListeners?.();
+      detachShell?.();
+      disposeEntry?.();
     };
-  }, [web]);
+  }, []);
+
   if (failure) return <p role='alert'>{failure}</p>;
-  if (!session) return null;
-  const language = navigator.language.startsWith('zh') ? 'zh' : 'en';
+  if (!ready) return null;
+
+  const language =
+    typeof navigator !== 'undefined' && navigator.language.startsWith('zh') ? 'zh' : 'en';
+
+  if (web) {
+    return (
+      <ReadestWebViewContext.Provider value={webView}>{children}</ReadestWebViewContext.Provider>
+    );
+  }
+
   return (
-    <NimiThemeProvider accentPack='nimi-accent'>
+    <NimiThemeProvider>
       <TooltipProvider>
-        <NimiAppSessionProvider session={session}>
-          {web ? (
-            <NimiAppAccessGate
-              title='Readest'
-              language={language}
-              webApp={{
-                iconUrl: '/icon.png',
-                description:
-                  language === 'zh'
-                    ? '打开电子书，批注喜欢的段落，或带着问题回到原文。'
-                    : 'Open an ebook, mark a passage, and ask questions about what you read.',
-                introductionUrl: '/apps/readest',
-              }}
-              retainWebView
-            >
-              {(view) => (
-                <ReadestWebViewContext.Provider value={view}>
-                  {children}
-                </ReadestWebViewContext.Provider>
-              )}
-            </NimiAppAccessGate>
-          ) : (
-            <>
-              <NimiAppChrome
-                metadata={{
-                  name: 'Readest',
-                  version: appPackage.version,
-                  license: 'AGPL-3.0-or-later',
-                }}
-                locale={language}
-              />
-              <NimiAppAccessGate title='Readest' language={language}>
-                {() => children}
-              </NimiAppAccessGate>
-            </>
-          )}
-        </NimiAppSessionProvider>
+        <NimiAppChrome
+          metadata={{
+            name: 'Readest',
+            version: appPackage.version,
+            license: 'AGPL-3.0-or-later',
+          }}
+          locale={language}
+        />
+        {children}
       </TooltipProvider>
     </NimiThemeProvider>
   );

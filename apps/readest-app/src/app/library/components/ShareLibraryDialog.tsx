@@ -8,7 +8,7 @@ import {
   startLibrarySharing,
   stopLibrarySharing,
   subscribeLibrarySharing,
-} from '@/services/nimi/desktop';
+} from '@/services/nimi/library-sharing';
 
 export default function ShareLibraryDialog({ onClose }: { onClose(): void }) {
   const _ = useTranslation();

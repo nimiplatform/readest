@@ -103,9 +103,6 @@ const nextConfig = {
         use: path.join(__dirname, 'scripts/reader-browser-url.cjs'),
       });
     }
-    if (nimiCarrier === 'web') {
-      config.plugins.push(new webpack.DefinePlugin({ __NIMI_APP_WEB_CONFIG__: process.env.NIMI_READER_WEB_CONFIG }));
-    }
     config.resolve.alias = {
       ...config.resolve.alias,
       nunjucks: 'nunjucks/browser/nunjucks.js',

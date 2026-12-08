@@ -9,13 +9,15 @@ import {
   type SpeechSynthesisRequest,
 } from './types';
 
+const SPEECH_SLOT_ID = 'speech';
+
 function voiceConfiguration(snapshot: NimiAIConfigSnapshot) {
   const selection = snapshot.effectiveSelections.find(
     (entry) => entry.capabilityContract === 'audio.synthesize',
   );
   return snapshot.config && selection?.state === 'ready'
     ? [
-        snapshot.record?.configRef ?? 'main',
+        snapshot.record?.slotId ?? SPEECH_SLOT_ID,
         snapshot.revision,
         selection.localLoadoutRevision ?? '',
       ].join('/')
@@ -37,7 +39,7 @@ export class NimiSpeechProvider implements SpeechProvider {
 
   async getAllVoices(): Promise<TTSVoice[]> {
     const scope = getReadestNimiScope();
-    const config = await scope.client.aiConfig.get();
+    const config = await scope.client.aiConfig.get({ slotId: SPEECH_SLOT_ID });
     scope.signal.throwIfAborted();
     const revision = voiceConfiguration(config);
     if (!revision) {
@@ -45,7 +47,10 @@ export class NimiSpeechProvider implements SpeechProvider {
       this.scope = undefined;
       return [];
     }
-    const voices = await scope.client.aiConfig.listOptions({ kind: 'preset-voices' });
+    const voices = await scope.client.aiConfig.listOptions({
+      kind: 'preset-voices',
+      slotId: SPEECH_SLOT_ID,
+    });
     scope.signal.throwIfAborted();
     if (voices.kind !== 'preset-voices') throw new Error('Nimi did not return speech voices.');
     this.revision = revision;
@@ -79,7 +84,7 @@ export class NimiSpeechProvider implements SpeechProvider {
     const scope = this.scope ?? getReadestNimiScope();
     const active = AbortSignal.any([scope.signal, signal]);
     active.throwIfAborted();
-    const config = await scope.client.aiConfig.get();
+    const config = await scope.client.aiConfig.get({ slotId: SPEECH_SLOT_ID });
     active.throwIfAborted();
     const revision = voiceConfiguration(config);
     if (!revision)
@@ -90,7 +95,7 @@ export class NimiSpeechProvider implements SpeechProvider {
     const result = await runRuntimeSpeechSynthesize({
       runtime: {
         ai: createNimiLocalAppRuntimeScenarioJobClient(scope.client.ai, {
-          configRef: config.record?.configRef ?? 'main',
+          slotId: config.record?.slotId ?? SPEECH_SLOT_ID,
         }),
       },
       appId: 'io.github.nimiplatform.readest',

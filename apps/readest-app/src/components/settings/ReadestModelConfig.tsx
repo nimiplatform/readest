@@ -1,23 +1,41 @@
-import { useNimiAppSession } from '@nimiplatform/kit/auth/app';
-import { AppModelConfigSurface } from '@nimiplatform/kit/features/model-config';
+'use client';
+
 import { useTranslation } from '@/hooks/useTranslation';
+import { BoxedList, SettingLabel } from './primitives';
 
 export function ReadestModelConfig() {
-  return process.env['NEXT_PUBLIC_NIMI_CARRIER'] ? <ConnectedModelConfig /> : null;
+  if (!process.env['NEXT_PUBLIC_NIMI_CARRIER']) return null;
+  return <ConnectedModelConfig />;
 }
 
 function ConnectedModelConfig() {
-  const { snapshot } = useNimiAppSession();
   const translate = useTranslation();
-  if (snapshot.runtime.status !== 'connected')
-    return <p>{translate('Connect to Nimi Home to choose models.')}</p>;
   return (
-    <AppModelConfigSurface
-      appId='io.github.nimiplatform.readest'
-      scope={snapshot.runtime.scope}
-      language={document.documentElement.lang || navigator.language}
-      capabilityContracts={['text.generate', 'text.embed', 'audio.synthesize']}
-      contentLayer='dialog'
-    />
+    <BoxedList title={translate('Nimi Models')}>
+      <div className='flex min-h-14 items-center justify-between gap-3 pe-4'>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <SettingLabel>{translate('Nimi Account')}</SettingLabel>
+        </div>
+        <nimi-status-pill variant='compact' align='end' />
+      </div>
+      <div className='flex min-h-14 items-center justify-between gap-3 pe-4'>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <SettingLabel>{translate('Reading Assistant')}</SettingLabel>
+        </div>
+        <nimi-model-pill slot-id='main' />
+      </div>
+      <div className='flex min-h-14 items-center justify-between gap-3 pe-4'>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <SettingLabel>{translate('Book Embeddings')}</SettingLabel>
+        </div>
+        <nimi-model-pill slot-id='embed' />
+      </div>
+      <div className='flex min-h-14 items-center justify-between gap-3 pe-4'>
+        <div className='flex min-w-0 flex-col gap-0.5'>
+          <SettingLabel>{translate('Read-Aloud Speech')}</SettingLabel>
+        </div>
+        <nimi-model-pill slot-id='speech' />
+      </div>
+    </BoxedList>
   );
 }

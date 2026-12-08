@@ -1,12 +1,15 @@
 import { createNimiLocalAppVercelLanguageModel } from '@nimiplatform/sdk-adapter-vercel-ai';
 import { getReadestNimiScope } from '@/services/nimi/session';
 
+const MAIN_SLOT_ID = 'main';
+const EMBED_SLOT_ID = 'embed';
+
 /** Capture a single AIConfig revision for every model step in this turn. */
 export async function getReadingModel(signal?: AbortSignal) {
   const scope = getReadestNimiScope();
   const abortSignal = signal ? AbortSignal.any([scope.signal, signal]) : scope.signal;
   abortSignal.throwIfAborted();
-  const snapshot = await scope.client.aiConfig.get();
+  const snapshot = await scope.client.aiConfig.get({ slotId: MAIN_SLOT_ID });
   abortSignal.throwIfAborted();
   const selection = snapshot.effectiveSelections.find(
     (entry) => entry.capabilityContract === 'text.generate',
@@ -18,8 +21,8 @@ export async function getReadingModel(signal?: AbortSignal) {
     model: createNimiLocalAppVercelLanguageModel({
       ai: scope.client.ai,
       executionMode: 'stream',
-      configuration: {
-        configRef: snapshot.record?.configRef ?? 'main',
+      selection: {
+        slotId: snapshot.record?.slotId ?? MAIN_SLOT_ID,
         expectedRevision: snapshot.revision,
         ...(selection.resource?.oneofKind === 'local' && selection.localLoadoutRevision
           ? {
@@ -30,7 +33,7 @@ export async function getReadingModel(signal?: AbortSignal) {
       },
     }),
     abortSignal,
-    contextWindow: selection.contextWindowTokens,
+    contextWindow: selection.capabilityProfile?.contextWindowTokens,
   };
 }
 
@@ -62,7 +65,7 @@ export function captureBookEmbedding(signal?: AbortSignal) {
             inputs: texts.slice(i, i + 16).map((text) => text.trim()),
             purpose,
           },
-          { signal: callSignal },
+          { signal: callSignal, selection: { slotId: EMBED_SLOT_ID } },
         );
         callSignal.throwIfAborted();
         if (output.type !== 'text-embed')

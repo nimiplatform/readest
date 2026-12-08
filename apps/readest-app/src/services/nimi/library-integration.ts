@@ -1,4 +1,4 @@
-import type { NimiAppScope } from '@nimiplatform/kit/core/app-session';
+import type { NimiAppScope } from '@nimiplatform/app-shell';
 
 export const LIBRARY_INTEGRATION = 'io.github.nimiplatform.readest.library.v1';
 export const BOOK_CHUNK_BYTES = 96 * 1024;

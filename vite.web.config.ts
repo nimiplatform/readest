@@ -1,25 +1,21 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { defineConfig, loadEnv, mergeConfig, type Plugin } from 'vite';
-import { nimiWebViteConfig } from '@nimiplatform/app-tools/web';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
+import { nimiAppVitePlugin } from '@nimiplatform/app-tools/vite';
 import { buildReader, root } from './scripts/readest-renderer.mjs';
 
 const input = 'virtual:readest-export';
 
 // Package the static Next reader with the versioned hosted-Web assets.
-export default defineConfig(({ command, mode }) => {
-  const source = nimiWebViteConfig({
-    credentialMode: 'same-origin-cookie',
-    root,
-    env: { ...loadEnv(mode, root, ''), ...process.env },
-    serve: command === 'serve',
-    release: mode === 'web-release',
-  });
-  const config = source.define.__NIMI_APP_WEB_CONFIG__;
-  const prefix = mode === 'web-release' ? '/' + source.build.assetsDir : '';
+export default defineConfig(({ mode }) => {
+  const isRelease = mode === 'web-release';
+  let assetsDir = 'assets';
   const renderer: Plugin = {
     name: 'readest-product',
+    configResolved(resolved) {
+      assetsDir = resolved.build.assetsDir || 'assets';
+    },
     resolveId(id) {
       if (id === input) return '\0' + input;
     },
@@ -30,8 +26,8 @@ export default defineConfig(({ command, mode }) => {
       for (const [key, output] of Object.entries(bundle)) {
         if (output.type === 'chunk' && output.facadeModuleId === '\0' + input) delete bundle[key];
       }
+      const prefix = isRelease ? '/' + assetsDir.replace(/^\/+|\/+$/g, '') : '';
       const output = await buildReader('web', {
-        NIMI_READER_WEB_CONFIG: config,
         NIMI_READER_ASSET_PREFIX: prefix,
       });
       const entries = await readdir(output, { recursive: true, withFileTypes: true });
@@ -75,17 +71,22 @@ export default defineConfig(({ command, mode }) => {
       }
     },
   };
-  return mergeConfig(
-    {
-      appType: 'custom',
-      publicDir: false,
-      plugins: [renderer],
-      build: {
-        outDir: 'dist-web',
-        emptyOutDir: true,
-        rollupOptions: { input },
-      },
+  return {
+    appType: 'custom',
+    publicDir: false,
+    plugins: [
+      nimiAppVitePlugin({
+        credentialMode: 'same-origin-cookie',
+        root,
+        env: { ...loadEnv(mode, root, ''), ...process.env },
+        release: isRelease,
+      }),
+      renderer,
+    ],
+    build: {
+      outDir: 'dist-web',
+      emptyOutDir: true,
+      rollupOptions: { input },
     },
-    source,
-  );
+  };
 });

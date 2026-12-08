@@ -147,7 +147,10 @@ import SettingsDialog from '@/components/settings/SettingsDialog';
 import ModalPortal from '@/components/ModalPortal';
 import TransferQueuePanel from './components/TransferQueuePanel';
 
-const ShareLibraryDialog = dynamic(() => import('./components/ShareLibraryDialog'), { ssr: false });
+const ShareLibraryDialog =
+  process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop'
+    ? dynamic(() => import('./components/ShareLibraryDialog'), { ssr: false })
+    : null;
 
 /** Skip tiny non-book artifacts during folder auto-scan (matches the manual import dialog default). */
 const AUTO_IMPORT_MIN_SIZE_BYTES = 20 * 1024;
@@ -2279,9 +2282,9 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
           }}
         />
       )}
-      {showPcLibrary && process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop' && (
-        <ShareLibraryDialog onClose={() => setShowPcLibrary(false)} />
-      )}
+      {showPcLibrary &&
+        process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'desktop' &&
+        ShareLibraryDialog && <ShareLibraryDialog onClose={() => setShowPcLibrary(false)} />}
       {showPcLibrary && process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web' && (
         <PcLibraryDialog
           onClose={() => setShowPcLibrary(false)}

@@ -1,18 +1,18 @@
-import type { NimiAppSession } from '@nimiplatform/kit/core/app-session';
+import { getNimiShell, type NimiAppScope, type NimiShellElement } from '@nimiplatform/app-shell';
 
-let activeSession: NimiAppSession | undefined;
+let activeShell: NimiShellElement | null = null;
 
-export function attachReadestSession(session: NimiAppSession) {
-  activeSession = session;
+export function attachReadestShell(shell: NimiShellElement | null) {
+  activeShell = shell;
   return () => {
-    if (activeSession === session) activeSession = undefined;
-    session.dispose();
+    if (activeShell === shell) activeShell = null;
   };
 }
 
-export function getReadestNimiScope() {
-  const runtime = activeSession?.getSnapshot().runtime;
-  if (runtime?.status !== 'connected') throw new Error('Connect Readest to Nimi Home to use AI.');
-  runtime.scope.signal.throwIfAborted();
-  return runtime.scope;
+export function getReadestNimiScope(): NimiAppScope {
+  const shell = activeShell ?? getNimiShell();
+  const scope = shell?.scope;
+  if (!scope) throw new Error('Connect Readest to Nimi Home to use AI.');
+  scope.signal.throwIfAborted();
+  return scope;
 }

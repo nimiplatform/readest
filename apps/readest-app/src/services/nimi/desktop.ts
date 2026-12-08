@@ -1,72 +1,72 @@
-import { createDesktopNimiAppSession } from '@nimiplatform/kit/auth/app/desktop';
+import {
+  ensureNimiShellMounted,
+  listenShell,
+  type NimiShellBootstrap,
+  type NimiShellElement,
+} from '@nimiplatform/app-shell/runtime';
 import { installNimiShellRuntimeBridge } from '@nimiplatform/kit/shell/renderer/bridge';
-import { servePcLibrary } from './library-provider';
+import { stopLibrarySharing } from './library-sharing';
 
-let desktop: ReturnType<typeof createDesktopNimiAppSession> | undefined;
-let sharing: AbortController | undefined;
-let status = '';
-const listeners = new Set<() => void>();
-function announce(next: string) {
-  status = next;
-  for (const fn of listeners) fn();
-}
-export const getLibrarySharingStatus = () => status;
-export const subscribeLibrarySharing = (fn: () => void) => {
-  listeners.add(fn);
-  return () => {
-    listeners.delete(fn);
-  };
+const DESKTOP_SHELL_BOOTSTRAP: NimiShellBootstrap = {
+  appId: 'io.github.nimiplatform.readest',
+  slug: 'readest',
+  displayName: 'Readest',
+  surfaceTone: 'auto',
+  accessMode: 'auth-required',
+  carrier: 'native',
+  aiSlots: [
+    {
+      slotId: 'main',
+      capabilityContract: 'text.generate',
+      label: 'Reading Assistant',
+      description: 'Model for book chat, passage explanations, and translation.',
+      required: false,
+    },
+    {
+      slotId: 'embed',
+      capabilityContract: 'text.embed',
+      label: 'Book Embeddings',
+      description: 'Embedding model for indexing and searching book passages.',
+      required: false,
+    },
+    {
+      slotId: 'speech',
+      capabilityContract: 'audio.synthesize',
+      label: 'Read-Aloud Speech',
+      description: 'Speech synthesis model and voice for reading books aloud.',
+      required: false,
+    },
+  ],
 };
 
-export function stopLibrarySharing() {
-  sharing?.abort();
-  sharing = undefined;
-  announce('');
-}
-
-export function startLibrarySharing() {
-  const runtime = desktop?.getSnapshot().runtime;
-  if (runtime?.status !== 'connected') {
-    announce('Connect Readest to Nimi Home first.');
-    return;
-  }
-  if (sharing) return;
-  const owner = new AbortController();
-  sharing = owner;
-  const signal = AbortSignal.any([runtime.scope.signal, owner.signal]);
-  signal.addEventListener(
-    'abort',
-    () => {
-      if (sharing === owner) {
-        sharing = undefined;
-        announce('');
-      }
-    },
-    { once: true },
-  );
-  announce('starting');
-  void servePcLibrary(runtime.scope.client.integration, signal, () => announce('sharing')).catch(
-    (error) => {
-      if (sharing === owner) {
-        sharing = undefined;
-        announce(String(error));
-      }
-    },
-  );
-}
-
-export function createReadestSession() {
+export async function initReadestDesktopShell(): Promise<{
+  shell: NimiShellElement;
+  dispose: () => void;
+}> {
   installNimiShellRuntimeBridge();
-  const session = createDesktopNimiAppSession();
-  desktop = session;
+  if (typeof document !== 'undefined' && !document.getElementById('nimi-shell-bootstrap')) {
+    const script = document.createElement('script');
+    script.id = 'nimi-shell-bootstrap';
+    script.type = 'application/json';
+    script.textContent = JSON.stringify(DESKTOP_SHELL_BOOTSTRAP);
+    (document.head ?? document.documentElement).appendChild(script);
+  }
+  const shell = ensureNimiShellMounted(document);
+  if (!shell) throw new Error('Nimi shell failed to mount.');
+  const unlistenMenu = await listenShell('nimi.chrome.command', (event) => {
+    const payload = event?.payload as { commandId?: string } | undefined;
+    if (
+      payload?.commandId === 'app.nimi-account' &&
+      shell.session?.account.kind === 'home-managed'
+    ) {
+      void shell.session.account.openAccountOwner();
+    }
+  }).catch(() => () => undefined);
   return {
-    ...session,
+    shell,
     dispose() {
-      if (desktop === session) {
-        stopLibrarySharing();
-        desktop = undefined;
-      }
-      session.dispose();
+      unlistenMenu();
+      stopLibrarySharing();
     },
   };
 }
