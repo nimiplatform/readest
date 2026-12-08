@@ -1,18 +1,41 @@
+schema_version: 2
 app_id: io.github.nimiplatform.readest
 public_slug: readest
-display_name: Readest
-version: 0.12.26
 profile: standalone
 manifest_role: submitted-input
+carriers:
+  - native
+  - web
+surface_tone: auto
+access_mode: auth-required
+routing_mode: static-pages
+locales:
+  en:
+    display_name: Readest
+    summary: Bring your ebooks into a personal library. Read at your own pace, collect passages and follow your notes back to the page.
+  zh:
+    display_name: Readest 阅读器
+    summary: 将电子书导入个人书库，自选字号与版式阅读，把高亮和笔记留在对应的段落旁。
 app_access:
   - runtime.consume
   - integration.provide
   - integration.consume
-capability_contract_refs:
-  - text.generate
-  - text.embed
-  - audio.synthesize
-required_standardized_feature_refs: []
+ai_slots:
+  - slot_id: main
+    capability_contract: text.generate
+    label: Reading Assistant
+    description: Model for book chat, passage explanations, and translation.
+    required: false
+  - slot_id: embed
+    capability_contract: text.embed
+    label: Book Embeddings
+    description: Embedding model for indexing and searching book passages.
+    required: false
+  - slot_id: speech
+    capability_contract: audio.synthesize
+    label: Read-Aloud Speech
+    description: Speech synthesis model and voice for reading books aloud.
+    required: false
 local_development:
   electron:
     renderer_origin: http://127.0.0.1:5787
@@ -31,6 +54,19 @@ storage_policy:
     - path_pattern: User-selected export destinations
       purpose: Save exported books, notes and narration to a destination the reader selects.
       expected_size_band: From kilobytes for notes to hundreds of megabytes for media.
+build:
+  output_dir: dist-web
+  build_command: pnpm run build:web
+  test_command: pnpm run test:app
+  targets:
+    windows-x86_64:
+      build_command: pnpm run build:electron:windows
+      payload_path: dist-electron-package/readest-win32-x64
+      runtime_entry: payload/readest.exe
+    macos-aarch64:
+      build_command: pnpm run build:electron:macos
+      payload_path: dist-electron-package/readest-darwin-arm64
+      runtime_entry: payload/readest.app/Contents/MacOS/readest
 safety_profile:
   intended_audience: general
   content_descriptors: [unmoderated-shared-content]
@@ -61,7 +97,6 @@ safety_profile:
     sensitive_data_categories: []
   high_impact_decision_uses: []
 metadata:
-  summary: Read ebooks, annotate passages, and return to the text behind your reading notes.
   icon: apps/readest-app/src-tauri/icons/icon.png
   release_notes: RELEASE_NOTES.md
   author: Bilingify LLC and Readest contributors
@@ -78,9 +113,7 @@ metadata:
       surface_tone: light
     locales:
       en:
-        display_name: Readest
         tagline: Read closely, mark a passage and find it again.
-        summary: Bring your ebooks into a personal library. Read at your own pace, collect passages and follow your notes back to the page.
         highlights:
           - id: annotate
             title: Keep a thought beside the text
@@ -91,9 +124,7 @@ metadata:
             description: Adjust type, spacing and the reading theme for a long session.
             showcase_id: night
       zh:
-        display_name: Readest 阅读器
         tagline: 读到心动的一句，随手记下，再回原文。
-        summary: 将电子书导入个人书库，自选字号与版式阅读，把高亮和笔记留在对应的段落旁。
         introduction_file: NIMI_APP.zh.md
         highlights:
           - id: annotate
