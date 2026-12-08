@@ -30,6 +30,9 @@ describe('Book embeddings', () => {
       inputs: input.slice(0, 16),
       purpose: 'retrieval-document',
     });
+    expect(h.execute.mock.calls[0]![1]).toEqual(
+      expect.objectContaining({ selection: { slotId: 'embed' } }),
+    );
   });
   it('discards a response when its originating session disconnects', async () => {
     h.execute.mockImplementation(async () => {

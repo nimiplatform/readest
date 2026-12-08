@@ -34,7 +34,7 @@ beforeEach(() => {
 it('lists the active preset voices with their available languages', async () => {
   const provider = new NimiSpeechProvider();
   const voices = await provider.getAllVoices();
-  expect(h.voices).toHaveBeenCalledWith({ kind: 'preset-voices' });
+  expect(h.voices).toHaveBeenCalledWith({ kind: 'preset-voices', slotId: 'speech' });
   expect(voices.map((v) => [v.id, v.lang])).toEqual([
     [provider.fallbackVoiceId, MULTILINGUAL_LANG],
     ['local-one', 'de-DE'],
