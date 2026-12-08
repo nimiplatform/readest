@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { parse as parseYaml } from 'yaml';
+import { parseAppManifestV2, projectShellBootstrapFromManifest } from '@nimiplatform/app-tools/vite';
 import {
   DEV_SHELL_JS_PATH,
   DEV_SHELL_PRELOAD_PATH,
@@ -14,12 +14,9 @@ import { prepareReaderAssets, root } from './readest-renderer.mjs';
 
 const product = path.join(root, 'apps/readest-app');
 const dev = await createNimiLocalWebDevServer({ root, publicDir: path.join(product, 'public') });
-const manifest = parseYaml(readFileSync(path.join(root, 'nimi.app.yaml'), 'utf8'));
+const manifest = parseAppManifestV2(readFileSync(path.join(root, 'nimi.app.yaml'), 'utf8'));
 const shellDir = resolveAppShellBrowserDir(root);
-const bootstrap = {
-  appId: manifest.app_id,
-  slug: manifest.public_slug,
-  displayName: manifest.locales?.en?.display_name ?? 'Readest',
+const bootstrap = projectShellBootstrapFromManifest(manifest, {
   clientId: dev.config.clientId,
   officialWebBaseUrl: dev.config.officialWebBaseUrl,
   realmEnvironmentId: dev.config.realmEnvironmentId,
@@ -27,18 +24,9 @@ const bootstrap = {
   redirectUri: dev.config.redirectUri,
   credentialMode: dev.config.credentialMode,
   localDev: true,
-  accessMode: manifest.access_mode === 'guest-preview' ? 'guest-preview' : 'auth-required',
-  surfaceTone: manifest.surface_tone ?? 'auto',
   carrier: 'hosted-web',
   shellVersion: 'dev',
-  aiSlots: (manifest.ai_slots ?? []).map((slot) => ({
-    slotId: slot.slot_id,
-    capabilityContract: slot.capability_contract,
-    ...(slot.label !== undefined ? { label: slot.label } : {}),
-    ...(slot.description !== undefined ? { description: slot.description } : {}),
-    ...(slot.required !== undefined ? { required: slot.required } : {}),
-  })),
-};
+});
 const devHeadHtml = buildDevInjectedHeadHtml(bootstrap, { includeShellModule: true });
 
 process.env.NODE_ENV = 'development';

@@ -31,6 +31,7 @@ export async function prepareReaderProject(carrier) {
     try { await symlink(source, target, process.platform === 'win32' ? 'junction' : 'dir'); }
     catch (error) { if (error.code !== 'EEXIST') throw error; }
   }
+  await cp(path.join(root, 'nimi.app.yaml'), path.join(workspace, 'nimi.app.yaml'));
   for (const name of ['.env', 'package.json', 'i18n-langs.json', 'postcss.config.mjs', 'tsconfig.json', 'next.config.mjs', 'raw-loader.d.ts', 'pdfjs.d.ts']) {
     await cp(path.join(product, name), path.join(stage, name));
   }

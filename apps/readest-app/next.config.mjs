@@ -1,8 +1,10 @@
 import withSerwistInit from '@serwist/next';
 import withBundleAnalyzer from '@next/bundle-analyzer';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { parseAppManifestV2, projectShellBootstrapFromManifest } from '@nimiplatform/app-tools/vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -95,6 +97,18 @@ const nextConfig = {
       if (config.cache?.type === 'filesystem') {
         config.cache = { ...config.cache, allowCollectingMemory: true, compression: false };
       }
+    }
+    if (nimiCarrier) {
+      const manifestPath = path.resolve(__dirname, '../../nimi.app.yaml');
+      const manifest = parseAppManifestV2(readFileSync(manifestPath, 'utf8'));
+      const bootstrap = projectShellBootstrapFromManifest(manifest, {
+        carrier: nimiCarrier === 'web' ? 'hosted-web' : 'native',
+      });
+      config.plugins.push(
+        new webpack.DefinePlugin({
+          __NIMI_APP_SHELL_BOOTSTRAP__: JSON.stringify(bootstrap),
+        }),
+      );
     }
     if (nimiCarrier && !isServer) {
       config.module.rules.push({
