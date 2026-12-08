@@ -134,6 +134,7 @@ const nimiCarrier = process.env['NEXT_PUBLIC_NIMI_CARRIER'];
 const shouldInjectRuntimeConfig = !nimiCarrier && process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'web';
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  const devBootstrap = process.env['NIMI_READEST_DEV_BOOTSTRAP'];
   const reader = (
     <EnvProvider>
       <Providers>{children}</Providers>
@@ -148,6 +149,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'tauri' ? 'edge-to-edge' : ''}
     >
       <head>
+        {devBootstrap && (
+          <>
+            <script
+              id='nimi-shell-bootstrap'
+              type='application/json'
+              dangerouslySetInnerHTML={{ __html: devBootstrap }}
+            />
+            <script type='module' src={process.env['NIMI_READEST_DEV_SHELL_MODULE']} />
+          </>
+        )}
         {shouldInjectRuntimeConfig ? (
           <>
             <meta name='theme-color' content='#ffffff' />

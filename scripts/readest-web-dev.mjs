@@ -6,7 +6,7 @@ import { parseAppManifestV2, projectShellBootstrapFromManifest } from '@nimiplat
 import {
   DEV_SHELL_JS_PATH,
   DEV_SHELL_PRELOAD_PATH,
-  buildDevInjectedHeadHtml,
+  serializeSafeJsonForScript,
   createNimiLocalWebDevServer,
   resolveAppShellBrowserDir,
 } from '@nimiplatform/app-tools/web';
@@ -27,7 +27,8 @@ const bootstrap = projectShellBootstrapFromManifest(manifest, {
   carrier: 'hosted-web',
   shellVersion: 'dev',
 });
-const devHeadHtml = buildDevInjectedHeadHtml(bootstrap, { includeShellModule: true });
+process.env.NIMI_READEST_DEV_BOOTSTRAP = serializeSafeJsonForScript(bootstrap);
+process.env.NIMI_READEST_DEV_SHELL_MODULE = DEV_SHELL_JS_PATH;
 
 process.env.NODE_ENV = 'development';
 process.env.NEXT_PUBLIC_APP_PLATFORM = 'web';
@@ -75,25 +76,6 @@ function serveDevShellAsset(req, res) {
 
 const server = http.createServer((req, res) => {
   if (serveDevShellAsset(req, res)) return;
-  dev.middleware(req, res, () => {
-    const origWrite = res.write.bind(res);
-    const origEnd = res.end.bind(res);
-    let injected = false;
-    const tryInject = (chunk) => {
-      if (injected || chunk == null) return chunk;
-      const ct = String(res.getHeader('content-type') || '');
-      if (!ct.includes('text/html')) return chunk;
-      const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
-      if (/<head(?:\s[^>]*)?>/i.test(text)) {
-        injected = true;
-        res.removeHeader('content-length');
-        return text.replace(/<head(?:\s[^>]*)?>/i, (m) => `${m}\n    ${devHeadHtml}`);
-      }
-      return chunk;
-    };
-    res.write = (chunk, ...args) => origWrite(tryInject(chunk), ...args);
-    res.end = (chunk, ...args) => origEnd(tryInject(chunk), ...args);
-    return handle(req, res);
-  });
+  dev.middleware(req, res, () => handle(req, res));
 });
 server.listen(dev.port, dev.host);

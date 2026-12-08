@@ -77,7 +77,9 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
 
   if (web) {
     return (
-      <ReadestWebViewContext.Provider value={webView}>{children}</ReadestWebViewContext.Provider>
+      <ReadestWebViewContext.Provider value={webView}>
+        <div id='readest-workspace'>{children}</div>
+      </ReadestWebViewContext.Provider>
     );
   }
 
