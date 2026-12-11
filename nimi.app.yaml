@@ -125,7 +125,6 @@ metadata:
             showcase_id: night
       zh:
         tagline: 读到心动的一句，随手记下，再回原文。
-        introduction_file: NIMI_APP.zh.md
         highlights:
           - id: annotate
             title: 把想法写在原文旁

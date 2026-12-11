@@ -44,7 +44,7 @@ export function nimiTextStream() {
     },
     scenario: { execute: unused },
     scenarioJobs: { submit: unused, get: unused, subscribe: unused, cancel: unused },
-    artifacts: { read: unused, upload: unused },
+    artifacts: { read: unused, upload: unused, uploadStream: unused },
     voiceAssets: { list: unused, delete: unused },
   });
   return {
