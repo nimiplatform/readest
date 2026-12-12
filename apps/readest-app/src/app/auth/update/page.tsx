@@ -18,13 +18,14 @@ export default function UpdateEmailPage() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!user) {
-      router.push('/login');
+    if (!user || !supabase) {
+      router.replace('/auth');
     }
   }, [user, router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!supabase) return;
     setLoading(true);
     setMessage('');
     setError('');

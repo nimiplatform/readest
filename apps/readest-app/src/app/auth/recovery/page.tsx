@@ -30,6 +30,10 @@ export default function ResetPasswordPage() {
   };
 
   useEffect(() => {
+    if (!supabase) {
+      router.replace('/auth');
+      return;
+    }
     const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
       if (session?.access_token && session.user && event === 'USER_UPDATED') {
         login(session.access_token, session.user);
@@ -44,6 +48,7 @@ export default function ResetPasswordPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router]);
 
+  if (!supabase) return null;
   return (
     <div className='flex min-h-screen items-center justify-center'>
       <div className='w-full max-w-md p-8'>

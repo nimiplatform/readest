@@ -300,6 +300,7 @@ export const getDailyTranslationPlanData = (token: string) => {
 };
 
 export const getAccessToken = async (): Promise<string | null> => {
+  if (!supabase) return null;
   const { data } = await supabase.auth.getSession();
   const session = data?.session;
   if (!session) return null;
@@ -325,6 +326,7 @@ export const getSignedInToken = (): string | null => {
 };
 
 export const getUserID = async (): Promise<string | null> => {
+  if (!supabase) return null;
   if (isWebAppPlatform()) {
     const user = localStorage.getItem('user') ?? '{}';
     return JSON.parse(user).id ?? null;
@@ -334,7 +336,7 @@ export const getUserID = async (): Promise<string | null> => {
 };
 
 export const validateUserAndToken = async (authHeader: string | null | undefined) => {
-  if (!authHeader) return {};
+  if (!supabase || !authHeader) return {};
 
   const token = authHeader.replace('Bearer ', '');
   // getClaims verifies asymmetric (ES256) tokens locally against the cached JWKS, so API

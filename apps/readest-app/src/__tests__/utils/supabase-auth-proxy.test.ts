@@ -19,6 +19,7 @@ const loadClient = async (url: string) => {
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', url);
   vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'anon-key');
   const { supabase } = await import('@/utils/supabase');
+  if (!supabase) throw new Error('Expected a configured test client');
   return supabase;
 };
 

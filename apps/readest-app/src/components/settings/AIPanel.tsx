@@ -1,5 +1,4 @@
 import React from 'react';
-import { ReadestModelConfig } from '@/components/settings/ReadestModelConfig';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useEnv } from '@/context/EnvContext';
@@ -27,7 +26,6 @@ const AIPanel: React.FC = () => {
 
   return (
     <div className='my-4 w-full space-y-6'>
-      <ReadestModelConfig />
       <BoxedList title={_('AI Assistant')}>
         <SettingsSwitchRow
           label={_('Enable AI Assistant')}
@@ -42,7 +40,7 @@ const AIPanel: React.FC = () => {
         description={
           supportsReedy()
             ? _(
-                'Uses Turso vector search + CFI-anchored citations. The model decides when to look up passages instead of getting them stuffed into the system prompt.',
+                'Search the book for passages that support an answer. Select a citation to jump to the matching text.',
               )
             : _('Reedy is desktop-only in this beta. Use the Readest desktop app to try it.')
         }
@@ -60,7 +58,7 @@ const AIPanel: React.FC = () => {
           }}
         />
         <SettingsSwitchRow
-          label={_('Use agent runtime (experimental)')}
+          label={_('Let the assistant decide when to search (experimental)')}
           checked={reedyAgentRuntime}
           disabled={!enabled || !reedyEnabled || !supportsReedy()}
           onChange={() => {
@@ -73,7 +71,7 @@ const AIPanel: React.FC = () => {
         />
         <div className='flex min-h-14 items-center justify-between gap-3 pe-4'>
           <div className='flex min-w-0 flex-col gap-0.5'>
-            <SettingLabel>{_('Send Reedy feedback')}</SettingLabel>
+            <SettingLabel>{_('Download Reedy diagnostics')}</SettingLabel>
           </div>
           <button
             className='btn btn-outline btn-sm'

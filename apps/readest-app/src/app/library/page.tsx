@@ -1,5 +1,6 @@
 'use client';
 
+import { supabase } from '@/utils/supabase';
 import BookshelvesDialog from './components/BookshelvesDialog';
 
 import clsx from 'clsx';
@@ -756,6 +757,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     isInitiating.current = true;
 
     const initLogin = async () => {
+      if (!supabase) return;
       const appService = await envConfig.getAppService();
       const settings = await appService.loadSettings();
       if (token && user) {

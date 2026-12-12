@@ -281,7 +281,7 @@ export default function AuthPage() {
 
   const abandonSignIn = () => {
     endSignIn();
-    void supabase.auth.signOut({ scope: 'local' });
+    void supabase?.auth.signOut({ scope: 'local' });
   };
 
   const handleGoBack = async () => {
@@ -319,7 +319,7 @@ export default function AuthPage() {
   };
 
   useEffect(() => {
-    if (!isTauriAppPlatform()) return;
+    if (!supabase || !isTauriAppPlatform()) return;
     if (isOAuthServerRunning.current) return;
     isOAuthServerRunning.current = true;
 
@@ -379,6 +379,7 @@ export default function AuthPage() {
   };
 
   useEffect(() => {
+    if (!supabase) return;
     const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session?.access_token || !session.user) {
         endSignIn();
@@ -415,6 +416,17 @@ export default function AuthPage() {
 
   if (!isMounted) {
     return null;
+  }
+
+  if (!supabase) {
+    return (
+      <main className='bg-base-100 full-height flex flex-col items-center justify-center gap-4 p-6 text-center'>
+        <p>{_('Readest Cloud is not configured. You can still read your local books.')}</p>
+        <button type='button' className='btn btn-sm' onClick={handleGoBack}>
+          {_('Go Back')}
+        </button>
+      </main>
+    );
   }
 
   // For tauri app development, use a custom OAuth server to handle the OAuth callback

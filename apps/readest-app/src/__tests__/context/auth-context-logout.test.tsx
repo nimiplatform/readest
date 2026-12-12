@@ -29,7 +29,10 @@ vi.mock('@/libs/syncDevices', () => ({
 }));
 
 import { AuthProvider, useAuth } from '@/context/AuthContext';
-import { supabase } from '@/utils/supabase';
+import { supabase as client } from '@/utils/supabase';
+
+if (!client) throw new Error('Expected a configured test client');
+const supabase = client;
 
 const user = {
   id: '00000000-0000-0000-0000-000000000001',

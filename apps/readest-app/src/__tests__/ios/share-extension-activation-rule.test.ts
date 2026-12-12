@@ -27,7 +27,8 @@ import { resolve } from 'path';
 // `NSExtensionActivationSupportsText` is legitimately named in a `#` comment
 // warning contributors not to re-add it. Strip comments so the check targets
 // active config only.
-const stripYamlComments = (text: string): string => text.replace(/#.*$/gm, '');
+const stripYamlComments = (text: string): string =>
+  text.replace(/\r\n/g, '\n').replace(/#.*$/gm, '');
 
 const projectYml = stripYamlComments(
   readFileSync(resolve(process.cwd(), 'src-tauri/gen/apple/project.yml'), 'utf-8'),

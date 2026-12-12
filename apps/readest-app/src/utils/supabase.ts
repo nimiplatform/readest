@@ -6,12 +6,12 @@ const supabaseUrl =
   getRuntimeConfig()?.supabaseUrl ||
   process.env['SUPABASE_URL'] ||
   process.env['NEXT_PUBLIC_SUPABASE_URL'] ||
-  atob(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_URL_BASE64']!);
+  atob(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_URL_BASE64'] ?? '');
 const supabaseAnonKey =
   getRuntimeConfig()?.supabaseAnonKey ||
   process.env['SUPABASE_ANON_KEY'] ||
   process.env['NEXT_PUBLIC_SUPABASE_ANON_KEY'] ||
-  atob(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_KEY_BASE64']!);
+  atob(process.env['NEXT_PUBLIC_DEFAULT_SUPABASE_KEY_BASE64'] ?? '');
 
 // supabase-js persists the session under a key derived from the URL's first
 // host label. Readest Cloud keeps the key from its original host so moving the
@@ -52,20 +52,25 @@ const proxyAuthFetch: typeof fetch = async (input, init) => {
   }
 };
 
-const hostname = new URL(supabaseUrl).hostname;
+const hostname = supabaseUrl ? new URL(supabaseUrl).hostname : '';
 const readestCloud = READEST_CLOUD_HOSTS.includes(hostname);
 const storageKey = readestCloud
   ? 'sb-readest-auth-token'
   : `sb-${hostname.split('.')[0]}-auth-token`;
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  auth: { storageKey },
-  global: { fetch: readestCloud ? proxyAuthFetch : authFetch },
-});
+// A local library can be opened in a build without a Readest Cloud endpoint.
+export const supabase =
+  supabaseUrl && supabaseAnonKey
+    ? createClient(supabaseUrl, supabaseAnonKey, {
+        auth: { storageKey },
+        global: { fetch: readestCloud ? proxyAuthFetch : authFetch },
+      })
+    : null;
 
 // The SDK may be offline while refreshing at startup. Its persisted session
 // supplies the same account's offline plan and one startup recovery attempt.
 export function readCachedReadestSession() {
+  if (!supabase) return null;
   const stored = localStorage.getItem(storageKey);
   if (!stored) return null;
   try {

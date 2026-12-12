@@ -313,7 +313,7 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   const { appService } = useEnv();
   const { settings, setActiveSettingsItemId, setSettingsDialogOpen, setSettingsDialogBookKey } =
     useSettingsStore();
-  const openModelSettings = () => {
+  const openAssistantSettings = () => {
     setSettingsDialogBookKey(bookKey);
     setActiveSettingsItemId('settings.ai');
     setSettingsDialogOpen(true);
@@ -418,7 +418,7 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   if (!aiSettings?.enabled) {
     return (
       <div className='flex h-full items-center justify-center p-4'>
-        <button className='btn btn-sm' onClick={openModelSettings}>
+        <button className='btn btn-sm' onClick={openAssistantSettings}>
           {_('Enable AI in Settings')}
         </button>
       </div>
@@ -451,11 +451,6 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
           <p role='alert' className='text-error text-xs'>
             {indexIssue}
           </p>
-        )}
-        {indexIssue && (
-          <Button variant='ghost' size='sm' onClick={openModelSettings}>
-            {_('AI Assistant settings')}
-          </Button>
         )}
         <Button disabled={disconnected} onClick={handleIndex} size='sm' className='h-8 text-xs'>
           <BookOpenIcon className='mr-1.5 size-3.5' />

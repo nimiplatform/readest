@@ -17,6 +17,7 @@ export const setupSupabaseMocks = async (
   },
 ) => {
   const { supabase, createSupabaseAdminClient } = await import('@/utils/supabase');
+  if (!supabase) throw new Error('Expected a configured test client');
 
   vi.mocked(supabase.auth.getUser).mockResolvedValue(
     customResponses.getUser || {

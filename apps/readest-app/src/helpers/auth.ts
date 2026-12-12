@@ -57,7 +57,7 @@ export function handleAuthCallback({
   onDeviceLimit = (destination) => navigate(`/auth?redirect=${encodeURIComponent(destination)}`),
 }: UseAuthCallbackOptions) {
   async function finalizeSession() {
-    if (error) {
+    if (!supabase || error) {
       navigate('/auth/error');
       return;
     }

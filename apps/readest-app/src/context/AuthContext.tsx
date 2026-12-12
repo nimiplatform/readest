@@ -28,7 +28,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [startup] = useState(() => {
-    if (typeof window === 'undefined') return null;
+    if (!supabase || typeof window === 'undefined') return null;
     const storedUser = localStorage.getItem('user');
     if (!storedUser) return null;
     const user: User = JSON.parse(storedUser);
@@ -48,6 +48,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const signingOut = useRef(false);
 
   useEffect(() => {
+    if (!supabase) return;
+    const { auth } = supabase;
     type Session = { access_token: string; refresh_token: string; user: User };
     // The SDK's latest report, so a device check that answers late can't
     // publish a session that has changed or ended since.
@@ -103,7 +105,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
     const refreshSession = async () => {
       try {
-        await supabase.auth.refreshSession();
+        await auth.refreshSession();
       } catch {
         // A thrown refresh is not the server rejecting the token: keep the
         // stored session. A rejection signs out through SIGNED_OUT.
@@ -111,7 +113,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
     const restoreSession = async (refreshToken: string) => {
       try {
-        const { error } = await supabase.auth.refreshSession({ refresh_token: refreshToken });
+        const { error } = await auth.refreshSession({ refresh_token: refreshToken });
         // Offline or a gateway error: keep the session rather than sign out.
         if (error && !isAuthRetryableFetchError(error)) syncSession(null);
       } catch {
@@ -120,7 +122,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
 
     let recoveryToken = startup?.refreshToken;
-    const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
+    const { data: subscription } = auth.onAuthStateChange((event, session) => {
       if (session || event !== 'INITIAL_SESSION') {
         recoveryToken = null;
         syncSession(session);
@@ -155,6 +157,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // context value — without this, login/logout/refresh would be recreated on
   // every render and the memo would always invalidate.
   const refresh = useCallback(async () => {
+    if (!supabase) return false;
     try {
       const { data, error } = await supabase.auth.refreshSession();
       return !error && !!data.session;
@@ -181,6 +184,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   );
 
   const logout = useCallback(async () => {
+    if (!supabase) return;
     console.log('Logging out');
     // Signed out in the app at once: the requests below can take a while (the
     // refresh retries for up to 30 s offline), and pages opened meanwhile still
