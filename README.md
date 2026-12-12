@@ -323,18 +323,10 @@ The desktop reader can import files and read a selected folder in place. OS
 file associations, moving the library root, and writing to an Obsidian vault
 still require the upstream native host.
 
-### Dependency and release state
+### Development
 
-The workspace declares registry dependencies. The exact pre-release Nimi
-packages used for local acceptance are not all available from public npm.
-Consequently the tracked lockfile is the upstream baseline and cannot yet be
-used for a frozen installation of this fork. Once the declared versions are
-published, regenerate it with `pnpm install`, then verify a clean
-`pnpm install --frozen-lockfile` and `pnpm exec nimi-app check --production`.
+Use the Node and pnpm versions declared in `package.json`. Install with `pnpm install --frozen-lockfile`. The Nimi dependencies come from npm. Readest also uses upstream libraries pinned to Git commits, so the install needs access to the referenced repositories.
 
-In the acceptance checkout, the complete tarballs live in
-`.nimi/local/packages/`. The matched local `pnpm-workspace.yaml` and
-`pnpm-lock.yaml` were saved under `.nimi/local/registry-preflight/` with the
-prefix `verified-local-`. Restoring those two files under their original names
-enables the local development build. They are specific to the accepted package
-combination. Keep development overrides out of a public release.
+For a local reading session, enable Developer Mode in Nimi Home and run `pnpm dev`. The Web entry is `pnpm dev:web`. Readest Cloud and analytics need their own public service configuration. They are optional for a local library.
+
+Check the declaration with `pnpm exec nimi-app check --production`. Run `pnpm run test:app` to prepare the reading engines and exercise the app. Use `pnpm run build:web:release` for the hosted bundle.
