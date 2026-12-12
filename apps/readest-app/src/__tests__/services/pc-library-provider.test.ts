@@ -23,7 +23,15 @@ it('lists the delivered format after conversion and preserves an original PDF fi
     registerProvider: async () => ({ targetRef: 'test-library' }),
     unregisterProvider: async () => {},
     pollProvider: async () => ({
-      calls: [{ callId: 'list', operation: 'library.books.list', inputJson: '{"offset":0}' }],
+      calls: [
+        {
+          callId: 'list',
+          targetRef: 'test-library',
+          consumerRef: 'browser',
+          operation: 'library.books.list',
+          inputJson: '{"offset":0}',
+        },
+      ],
     }),
     completeProvider,
   };
@@ -39,5 +47,39 @@ it('lists the delivered format after conversion and preserves an original PDF fi
       { hash: 'harbor', title: 'Harbor', filename: 'Harbor.epub' },
       { hash: 'atlas', title: 'Atlas', filename: 'Original atlas.PDF' },
     ]),
+  });
+});
+
+it.each([
+  ['previous-library', 'browser'],
+  ['test-library', ''],
+])('does not disclose the book list to an unrelated request (%s, %s)', async (targetRef, consumerRef) => {
+  const stop = new AbortController();
+  const completeProvider = vi.fn(async () => stop.abort());
+  const integration = {
+    registerProvider: async () => ({ targetRef: 'test-library' }),
+    unregisterProvider: async () => {},
+    pollProvider: async () => ({
+      calls: [
+        {
+          callId: 'request',
+          targetRef,
+          consumerRef,
+          operation: 'library.books.list',
+          inputJson: '{"offset":0}',
+        },
+      ],
+    }),
+    completeProvider,
+  };
+  await servePcLibrary(
+    integration as unknown as NimiLocalAppIntegrationClient,
+    stop.signal,
+    () => {},
+  );
+  expect(completeProvider).toHaveBeenCalledWith({
+    callId: 'request',
+    errorCode: 'READEST_LIBRARY_OPERATION_FAILED',
+    resultJson: '',
   });
 });

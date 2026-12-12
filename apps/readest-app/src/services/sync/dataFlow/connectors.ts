@@ -4,7 +4,7 @@ import type { OPDSCatalog } from '@/types/opds';
 import type { KOSyncStrategy, SystemSettings } from '@/types/settings';
 import type { UserPlan } from '@/types/quota';
 import { hasLocalSend } from '@/services/localsend/platform';
-import { getAPIBaseUrl, isTauriAppPlatform } from '@/services/environment';
+import { getAPIBaseUrl, isStaticReader, isTauriAppPlatform } from '@/services/environment';
 import { createAbsClient } from '@/services/audiobookshelf/createClient';
 import { BookOrbitClient } from '@/services/bookorbit/BookOrbitClient';
 import { GrimmoryClient } from '@/services/grimmory/GrimmoryClient';
@@ -128,6 +128,8 @@ const readingConnectors = ({ settings, envConfig }: ConnectorContext): FlowConne
       check: async () => fromToken(await new ReadwiseClient(readwise).validateToken()),
     });
   }
+  if (isStaticReader()) return connectors;
+
   if (hardcover?.enabled && isHardcoverConnected(hardcover)) {
     connectors.push({
       id: 'hardcover',

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { EnvConfigType } from '@/services/environment';
 import type { ABSServer } from '@/types/audiobookshelf';
 import type { OPDSCatalog } from '@/types/opds';
@@ -40,6 +40,26 @@ const byId = (ctx: ConnectorContext, id: string) =>
 
 describe('getFlowConnectors', () => {
   beforeEach(() => localStorage.clear());
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('keeps usable connections when a profile has saved settings for unavailable services', () => {
+    const ctx = context({
+      settings: settings({
+        kosync: { enabled: true, username: 'reader' },
+        notion: { enabled: true, accessToken: 'saved', databaseId: 'books' },
+        hardcover: { enabled: true, accessToken: 'saved' },
+        obsidian: { enabled: true, folder: 'notes' },
+      }),
+    });
+    expect(byId(ctx, 'hardcover')).toBeDefined();
+    expect(byId(ctx, 'notion')).toBeDefined();
+    vi.stubEnv('NEXT_PUBLIC_NIMI_CARRIER', 'web');
+    expect(byId(ctx, 'kosync')).toBeDefined();
+    expect(byId(ctx, 'hardcover')).toBeUndefined();
+    expect(byId(ctx, 'notion')).toBeUndefined();
+    expect(byId(ctx, 'obsidian')).toBeUndefined();
+  });
 
   it('leaves out everything that is not set up', () => {
     expect(getFlowConnectors(context()).filter((c) => c.id !== 'localsend')).toEqual([]);

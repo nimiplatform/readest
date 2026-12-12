@@ -72,6 +72,9 @@ export async function servePcLibrary(
         let result: unknown;
         let errorCode = '';
         try {
+          if (call.targetRef !== target.targetRef || !call.consumerRef) {
+            throw new Error('The library request is no longer active.');
+          }
           const input = JSON.parse(call.inputJson);
           if (call.operation === 'library.books.list') {
             const listed: PcBook[] = [];

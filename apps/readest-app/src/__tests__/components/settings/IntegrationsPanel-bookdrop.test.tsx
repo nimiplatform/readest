@@ -50,11 +50,22 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllEnvs();
   cleanup();
   vi.restoreAllMocks();
 });
 
 describe('IntegrationsPanel Nearby BookDrop section', () => {
+  it('keeps BookDrop and hides unavailable account and vault actions in the static desktop app', () => {
+    vi.stubEnv('NEXT_PUBLIC_NIMI_CARRIER', 'desktop');
+    render(<IntegrationsPanel />);
+    expect(within(bookDropSection()).getByText('Nearby BookDrop')).toBeTruthy();
+    expect(screen.getByText('Readwise')).toBeTruthy();
+    for (const service of ['Notion', 'Hardcover', 'Pagebound', 'Obsidian']) {
+      expect(screen.queryByText(service)).toBeNull();
+    }
+  });
+
   it('puts BookDrop in its own section ahead of every other integration', () => {
     render(<IntegrationsPanel />);
     const sections = Array.from(document.querySelectorAll('[data-setting-id]')).map((el) =>

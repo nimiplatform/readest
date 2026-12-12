@@ -43,6 +43,7 @@ import { useRendererInputListeners } from '../../hooks/useRendererInputListeners
 import { useBookOrbitNotesSync } from '../../hooks/useBookOrbitNotesSync';
 import { useGrimmoryNotesSync } from '../../hooks/useGrimmoryNotesSync';
 import { useNotesSync } from '../../hooks/useNotesSync';
+import { isStaticReader } from '@/services/environment';
 import { useReadwiseSync } from '../../hooks/useReadwiseSync';
 import { useHardcoverSync } from '../../hooks/useHardcoverSync';
 import { usePageboundSync } from '../../hooks/usePageboundSync';
@@ -163,9 +164,15 @@ const isSameRange = (a: Range, b: Range) =>
   a.endContainer === b.endContainer &&
   a.endOffset === b.endOffset;
 
-// A page turn writes the book's progress and location. What follows them, drawing the shown page's
-// annotations, the BookOrbit and Grimmory notes passes and the Hardcover and Pagebound position
-// pushes, lives here, so a turn re-renders this and not the annotator with its popups and toolbars.
+const NativeAndProxySync = ({ bookKey }: { bookKey: string }) => {
+  useHardcoverSync(bookKey);
+  usePageboundSync(bookKey);
+  useNotionSync(bookKey);
+  useObsidianSync(bookKey);
+  return null;
+};
+
+// Keep page turns from re-rendering the annotator's popups and toolbars.
 const PositionFollowers: React.FC<{
   bookKey: string;
   annotationIndex: AnnotationIndex;
@@ -177,8 +184,6 @@ const PositionFollowers: React.FC<{
   useXRayNames(bookKey, getView(bookKey), progress?.location, contentEpoch);
   useBookOrbitNotesSync(bookKey);
   useGrimmoryNotesSync(bookKey);
-  useHardcoverSync(bookKey);
-  usePageboundSync(bookKey);
 
   useEffect(() => {
     if (!progress) return;
@@ -254,8 +259,6 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
 
   useNotesSync(bookKey);
   useReadwiseSync(bookKey);
-  useNotionSync(bookKey);
-  useObsidianSync(bookKey);
 
   useEffect(() => {
     void loadCustomDictionaries(envConfig).catch((error) => {
@@ -3078,6 +3081,7 @@ const Annotator: React.FC<{ bookKey: string; contentInsets: Insets; gridInsets?:
   return (
     <div ref={containerRef} role='toolbar' tabIndex={-1}>
       <PageTurnHint bookKey={bookKey} contentInsets={contentInsets} hint={turnHint} />
+      {!isStaticReader() && <NativeAndProxySync bookKey={bookKey} />}
       <PositionFollowers
         bookKey={bookKey}
         annotationIndex={annotationIndex}

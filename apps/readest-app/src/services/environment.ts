@@ -10,6 +10,8 @@ declare global {
 }
 
 export const isTauriAppPlatform = () => process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'tauri';
+// Both Nimi carriers use a static reader without the Next.js proxies or Tauri plugins.
+export const isStaticReader = () => !!process.env['NEXT_PUBLIC_NIMI_CARRIER'];
 export const isWebAppPlatform = () => process.env['NEXT_PUBLIC_APP_PLATFORM'] === 'web';
 export const hasCli = () => window.__READEST_CLI_ACCESS === true;
 export const isPWA = () => window.matchMedia('(display-mode: standalone)').matches;
@@ -38,9 +40,7 @@ export const isMacPlatform = () =>
 export const getCommandPaletteShortcut = () => (isMacPlatform() ? '⌘⇧P' : 'Ctrl+Shift+P');
 
 const isWebDevMode = () =>
-  process.env['NODE_ENV'] === 'development' &&
-  isWebAppPlatform() &&
-  !process.env['NEXT_PUBLIC_NIMI_CARRIER'];
+  process.env['NODE_ENV'] === 'development' && isWebAppPlatform() && !isStaticReader();
 
 // Dev API only in development mode and web platform
 // with command `pnpm dev-web`

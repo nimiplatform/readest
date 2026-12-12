@@ -19,7 +19,7 @@ import { parseOpenWithFiles } from '@/helpers/openWith';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { UnlistenFn } from '@tauri-apps/api/event';
 import { tauriHandleClose, tauriHandleOnCloseWindow } from '@/utils/window';
-import { isTauriAppPlatform } from '@/services/environment';
+import { isStaticReader, isTauriAppPlatform } from '@/services/environment';
 import { ttsSessionManager } from '@/services/tts/TTSSessionManager';
 import { splitLibraryOpenIds } from '@/utils/audiobook';
 import { uniqueId } from '@/utils/misc';
@@ -507,13 +507,13 @@ const ReaderContent: React.FC<{ ids?: string; settings: SystemSettings }> = ({ i
           onClose={() => setAudiobookBookKey(null)}
         />
       )}
-      {hardcoverLinkBookKey && (
+      {hardcoverLinkBookKey && !isStaticReader() && (
         <HardcoverLinkDialog
           bookKey={hardcoverLinkBookKey}
           onClose={() => setHardcoverLinkBookKey(null)}
         />
       )}
-      {pageboundLinkBookKey && (
+      {pageboundLinkBookKey && !isStaticReader() && (
         <PageboundLinkDialog
           bookKey={pageboundLinkBookKey}
           onClose={() => setPageboundLinkBookKey(null)}

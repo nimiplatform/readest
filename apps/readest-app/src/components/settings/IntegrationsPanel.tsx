@@ -38,7 +38,7 @@ import { CatalogManager } from '@/app/opds/components/CatalogManager';
 import { saveSysSettings } from '@/helpers/settings';
 import { isCloudSyncAllowed } from '@/utils/access';
 import { hasLocalSend } from '@/services/localsend/platform';
-import { isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
+import { isStaticReader, isTauriAppPlatform, isWebAppPlatform } from '@/services/environment';
 import {
   getLocalSendAlias,
   isLocalSendEnabled,
@@ -243,9 +243,10 @@ const IntegrationsPanel: React.FC = () => {
       requestedSubPage === 'onedrive' ||
       requestedSubPage === 'icloud' ||
       requestedSubPage === 'readwise' ||
-      requestedSubPage === 'hardcover' ||
-      requestedSubPage === 'pagebound' ||
-      requestedSubPage === 'notion' ||
+      (!isStaticReader() &&
+        (requestedSubPage === 'hardcover' ||
+          requestedSubPage === 'pagebound' ||
+          requestedSubPage === 'notion')) ||
       requestedSubPage === 'opds' ||
       requestedSubPage === 'audiobookshelf' ||
       requestedSubPage === 'send' ||
@@ -737,35 +738,39 @@ const IntegrationsPanel: React.FC = () => {
               status={readwiseStatus}
               onClick={() => setSubPage('readwise')}
             />
-            <IntegrationRow
-              icon={RiBook3Line}
-              title={_('Hardcover')}
-              status={hardcoverStatus}
-              onClick={() => setSubPage('hardcover')}
-            />
-            {/* Pagebound's API sends no CORS headers, so only native HTTP reaches it. */}
-            {isTauriAppPlatform() && (
-              <IntegrationRow
-                icon={RiBookmark3Line}
-                title={_('Pagebound')}
-                status={pageboundStatus}
-                onClick={() => setSubPage('pagebound')}
-              />
-            )}
-            <IntegrationRow
-              icon={RiFileList3Line}
-              title={_('Notion')}
-              status={notionStatus}
-              onClick={() => setSubPage('notion')}
-            />
-            {/* Writes into a local vault folder: desktop and Android only for now. */}
-            {(appService?.isDesktopApp || appService?.isAndroidApp) && (
-              <IntegrationRow
-                icon={RiMarkdownLine}
-                title={_('Obsidian')}
-                status={obsidianStatus}
-                onClick={() => setSubPage('obsidian')}
-              />
+            {!isStaticReader() && (
+              <>
+                <IntegrationRow
+                  icon={RiBook3Line}
+                  title={_('Hardcover')}
+                  status={hardcoverStatus}
+                  onClick={() => setSubPage('hardcover')}
+                />
+                {/* Pagebound's API sends no CORS headers, so only native HTTP reaches it. */}
+                {isTauriAppPlatform() && (
+                  <IntegrationRow
+                    icon={RiBookmark3Line}
+                    title={_('Pagebound')}
+                    status={pageboundStatus}
+                    onClick={() => setSubPage('pagebound')}
+                  />
+                )}
+                <IntegrationRow
+                  icon={RiFileList3Line}
+                  title={_('Notion')}
+                  status={notionStatus}
+                  onClick={() => setSubPage('notion')}
+                />
+                {/* Writes into a local vault folder: desktop and Android only for now. */}
+                {(appService?.isDesktopApp || appService?.isAndroidApp) && (
+                  <IntegrationRow
+                    icon={RiMarkdownLine}
+                    title={_('Obsidian')}
+                    status={obsidianStatus}
+                    onClick={() => setSubPage('obsidian')}
+                  />
+                )}
+              </>
             )}
           </div>
         </div>

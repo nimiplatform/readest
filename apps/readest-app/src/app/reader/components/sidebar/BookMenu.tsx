@@ -10,7 +10,7 @@ import { useSidebarStore } from '@/store/sidebarStore';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useParallelViewStore } from '@/store/parallelViewStore';
-import { isWebAppPlatform } from '@/services/environment';
+import { isStaticReader, isWebAppPlatform } from '@/services/environment';
 import { eventDispatcher } from '@/utils/event';
 import { canPairAudiobook } from '@/utils/audiobook';
 import { DOWNLOAD_READEST_URL } from '@/services/constants';
@@ -168,8 +168,15 @@ const BookMenu: React.FC<BookMenuProps> = ({ menuClassName, setIsDropdownOpen })
     setIsDropdownOpen?.(false);
   };
   const pageboundLink = bookConfig?.pagebound;
-  const pageboundEnabled = !!(settings.pagebound?.enabled && settings.pagebound.refreshToken);
-  const obsidianEnabled = !!(settings.obsidian?.enabled && settings.obsidian.folder);
+  const staticReader = isStaticReader();
+  const hardcoverEnabled = !staticReader && settings.hardcover.enabled;
+  const pageboundEnabled =
+    !staticReader && !!(settings.pagebound?.enabled && settings.pagebound.refreshToken);
+  const obsidianEnabled =
+    !staticReader && !!(settings.obsidian?.enabled && settings.obsidian.folder);
+  const notionEnabled =
+    !staticReader &&
+    !!(settings.notion.enabled && settings.notion.accessToken && settings.notion.databaseId);
   const bookOrbitProgressSync = settings.bookorbit.enabled && settings.bookorbit.syncProgress;
   const grimmoryProgressSync = settings.grimmory.enabled && settings.grimmory.syncProgress;
   // Routed through Annotator (per-book, long-lived) so that the
@@ -230,12 +237,10 @@ const BookMenu: React.FC<BookMenuProps> = ({ menuClassName, setIsDropdownOpen })
         bookOrbitProgressSync ||
         grimmoryProgressSync ||
         settings.readwise.enabled ||
-        settings.hardcover.enabled ||
+        hardcoverEnabled ||
         pageboundEnabled ||
         obsidianEnabled ||
-        (settings.notion.enabled && settings.notion.accessToken && settings.notion.databaseId)) && (
-        <hr aria-hidden='true' className='border-base-200 my-1' />
-      )}
+        notionEnabled) && <hr aria-hidden='true' className='border-base-200 my-1' />}
       {settings.kosync.enabled && (
         <MenuItem label={_('KOReader Sync')} detailsOpen={false} buttonClass='py-2'>
           <ul className='flex flex-col ps-1'>
@@ -267,7 +272,7 @@ const BookMenu: React.FC<BookMenuProps> = ({ menuClassName, setIsDropdownOpen })
           </ul>
         </MenuItem>
       )}
-      {settings.notion.enabled && settings.notion.accessToken && settings.notion.databaseId && (
+      {notionEnabled && (
         <MenuItem label={_('Notion Sync')} detailsOpen={false} buttonClass='py-2'>
           <ul className='flex flex-col ps-1'>
             <MenuItem label={_('Push Notes')} noIcon onClick={handlePushNotion} />
@@ -281,7 +286,7 @@ const BookMenu: React.FC<BookMenuProps> = ({ menuClassName, setIsDropdownOpen })
           </ul>
         </MenuItem>
       )}
-      {settings.hardcover.enabled && (
+      {hardcoverEnabled && (
         <MenuItem label={_('Hardcover Sync')} detailsOpen={false} buttonClass='py-2'>
           <ul className='flex flex-col ps-1'>
             <MenuItem label={_('Push Progress')} noIcon onClick={handlePushHardcoverProgress} />
