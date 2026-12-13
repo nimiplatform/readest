@@ -1,17 +1,21 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import type { NimiAppWebView } from '@nimiplatform/app-shell';
+import type { NimiAppWebView, NimiShellElement } from '@nimiplatform/app-shell';
 import { NimiThemeProvider, TooltipProvider } from '@nimiplatform/kit/ui';
 import { NimiAppChrome } from '@nimiplatform/kit/ui/app-chrome';
 import { attachReadestShell, readAdmittedWebView } from '@/services/nimi/session';
+import { useTranslation } from '@/hooks/useTranslation';
+import i18n from '@/i18n/i18n';
 import { useAIChatStore } from '@/store/aiChatStore';
 import { ReadestWebViewContext } from '@/services/nimi/web-view';
 import appPackage from '../../package.json';
 
 export default function NimiReaderSession({ children }: { children: ReactNode }) {
   const [webView, setWebView] = useState<NimiAppWebView | null>(null);
-  const [ready, setReady] = useState(false);
+  const [activeShell, setActiveShell] = useState<NimiShellElement>();
+  const _ = useTranslation();
+  const language = i18n.language?.startsWith('zh') ? 'zh' : 'en';
   const [failure, setFailure] = useState<string>();
   const web = process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web';
 
@@ -50,7 +54,7 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
         setWebView(view);
       };
       sync();
-      setReady(true);
+      setActiveShell(shell);
       shell.addEventListener('nimi:ready', sync);
       shell.addEventListener('nimi:scope-change', sync);
       shell.addEventListener('nimi:state-change', sync);
@@ -75,11 +79,23 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
     };
   }, [web]);
 
-  if (failure) return <p role='alert'>{failure}</p>;
-  if (!ready) return null;
+  useEffect(() => {
+    const slots = activeShell?.bootstrap.aiSlots;
+    if (!activeShell || !slots) return;
+    const labels: Record<string, string> = {
+      main: _('AI Assistant'),
+      embed: _('Embedding Model'),
+      speech: _('TTS'),
+    };
+    activeShell.setDeclaredSlots(
+      language === 'en'
+        ? slots
+        : slots.map((slot) => ({ ...slot, label: labels[slot.slotId] ?? slot.label })),
+    );
+  }, [activeShell, language, _]);
 
-  const language =
-    typeof navigator !== 'undefined' && navigator.language.startsWith('zh') ? 'zh' : 'en';
+  if (failure) return <p role='alert'>{failure}</p>;
+  if (!activeShell) return null;
 
   if (web) {
     if (!webView) return null;
