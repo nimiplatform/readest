@@ -1,4 +1,5 @@
 import { MULTILINGUAL_LANG, TTSVoice } from './types';
+import { ttsDownloadManager } from './ttsDownloadManager';
 
 export class TTSUtils {
   private static readonly LOCAL_STORAGE_KEY = 'ttsPreferredVoices';
@@ -26,6 +27,8 @@ export class TTSUtils {
     if (!engine || !language || !voiceId) return;
     const preferences = this.getPreferences();
     const lang = this.normalizeLanguage(language);
+    if (process.env['NEXT_PUBLIC_NIMI_CARRIER'] && preferences[`${engine}-${lang}`] !== voiceId)
+      ttsDownloadManager.cancelPendingSpeech();
     preferences[`${engine}-${lang}`] = voiceId;
     localStorage.setItem(this.LOCAL_STORAGE_KEY, JSON.stringify(preferences));
   }
@@ -50,12 +53,20 @@ export class TTSUtils {
     return preferences[`${engine}-${lang}`] || null;
   }
 
+  static getVoicePreferences(engine: string) {
+    return Object.entries(this.getPreferences())
+      .filter(([key]) => key.startsWith(`${engine}-`))
+      .sort(([left], [right]) => left.localeCompare(right));
+  }
+
   // A language's default voice, set in Settings: its engine for that language
   // only, leaving the other languages and the global engine as they are.
   static setDefaultVoice(engine: string, language: string, voiceId: string): void {
     if (!engine || !language || !voiceId) return;
     const preferences = this.getPreferences();
     const lang = this.normalizeLanguage(language);
+    if (process.env['NEXT_PUBLIC_NIMI_CARRIER'] && preferences[`${engine}-${lang}`] !== voiceId)
+      ttsDownloadManager.cancelPendingSpeech();
     preferences[`${this.PREFERRED_CLIENT_KEY}-${lang}`] = engine;
     preferences[`${engine}-${lang}`] = voiceId;
     localStorage.setItem(this.LOCAL_STORAGE_KEY, JSON.stringify(preferences));

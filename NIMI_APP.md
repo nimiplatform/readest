@@ -2,7 +2,7 @@
 
 Import a DRM-free ebook from **Library → Import Books**, then open its cover to read. Adjust the type or theme, bookmark a page, or select a passage to highlight it and add a note. **From Pasted Text** turns an article or your own writing into a book.
 
-**Ask about a passage.** Enable **Settings → AI Assistant**. Use the Nimi button at the edge of the window to choose a text model for replies and an embedding model for indexing. Open a book, choose **Chat → New Chat**, and start indexing. Ask about a detail, then open **View sources** to compare the answer with the text. A separate speech model can read passages aloud.
+**Ask about a passage.** Enable **Settings → AI Assistant**. Use the Nimi button at the edge of the window to choose a text model for replies and an embedding model for indexing. Open a book, choose **Chat → New Chat**, and start indexing. Ask about a detail, then open **View sources** to compare the answer with the text. A separate speech model can read passages aloud. Changing that model stops the current narration. Start reading aloud again when you are ready.
 
 **Read a PC book in your browser.** In Readest on the PC, open **Import Books → Share this library**. In Nimi Home, allow the Web reader to list books and read a book. In the browser reader, use **Import Books → From PC library** and choose the book to copy. An authorized reader can read the listed books in full while sharing is on. Stop sharing on the PC when finished.
 

@@ -200,6 +200,7 @@ const resolveThemePalette = (themeColor: string, isDarkMode: boolean): Palette =
 let appThemeColorKey: keyof Palette = 'base-100';
 
 const applyDataTheme = (themeColor: string, isDarkMode: boolean) => {
+  document.documentElement.setAttribute('data-nimi-scheme', isDarkMode ? 'dark' : 'light');
   document.documentElement.setAttribute(
     'data-theme',
     `${themeColor}-${isDarkMode ? 'dark' : 'light'}`,

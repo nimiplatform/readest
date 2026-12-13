@@ -2,7 +2,9 @@ import type { NimiAIConfigSnapshot } from '@nimiplatform/sdk/ai';
 import { createNimiLocalAppRuntimeScenarioJobClient } from '@nimiplatform/sdk/app';
 import { runRuntimeSpeechSynthesize } from '@nimiplatform/kit/features/generation/runtime';
 import { getReadestNimiScope } from '@/services/nimi/session';
+import { readerSelection, slotSignal } from '@/services/nimi/slots';
 import { MULTILINGUAL_LANG, type TTSVoice } from '../types';
+import { TTSUtils } from '../TTSUtils';
 import {
   SpeechSynthesisFatalError,
   type SpeechProvider,
@@ -11,17 +13,13 @@ import {
 
 const SPEECH_SLOT_ID = 'speech';
 
-function voiceConfiguration(snapshot: NimiAIConfigSnapshot) {
-  const selection = snapshot.effectiveSelections.find(
+function voiceConfiguration(snapshot: NimiAIConfigSnapshot, namespace: string) {
+  const selected = snapshot.effectiveSelections.find(
     (entry) => entry.capabilityContract === 'audio.synthesize',
   );
-  return snapshot.config && selection?.state === 'ready'
-    ? [
-        snapshot.record?.slotId ?? SPEECH_SLOT_ID,
-        snapshot.revision,
-        selection.localLoadoutRevision ?? '',
-      ].join('/')
-    : '';
+  if (!snapshot.config || selected?.state !== 'ready') return null;
+  const selection = readerSelection(SPEECH_SLOT_ID, snapshot.revision, selected);
+  return { selection, key: JSON.stringify([namespace, selection]) };
 }
 
 export class NimiSpeechProvider implements SpeechProvider {
@@ -29,7 +27,7 @@ export class NimiSpeechProvider implements SpeechProvider {
   readonly label = 'Nimi';
   readonly fallbackVoiceId = 'nimi:default';
   private revision = '';
-  private scope?: ReturnType<typeof getReadestNimiScope>;
+  private sessionSignal?: AbortSignal;
 
   constructor(private readonly wordHighlighting: () => boolean = () => false) {}
 
@@ -39,22 +37,20 @@ export class NimiSpeechProvider implements SpeechProvider {
 
   async getAllVoices(): Promise<TTSVoice[]> {
     const scope = getReadestNimiScope();
+    const active = AbortSignal.any([scope.signal, slotSignal('speech')]);
+    this.revision = '';
+    this.sessionSignal = active;
     const config = await scope.client.aiConfig.get({ slotId: SPEECH_SLOT_ID });
-    scope.signal.throwIfAborted();
-    const revision = voiceConfiguration(config);
-    if (!revision) {
-      this.revision = '';
-      this.scope = undefined;
-      return [];
-    }
+    active.throwIfAborted();
+    const current = voiceConfiguration(config, scope.cacheNamespace);
+    if (!current) return [];
     const voices = await scope.client.aiConfig.listOptions({
       kind: 'preset-voices',
       slotId: SPEECH_SLOT_ID,
     });
-    scope.signal.throwIfAborted();
+    active.throwIfAborted();
     if (voices.kind !== 'preset-voices') throw new Error('Nimi did not return speech voices.');
-    this.revision = revision;
-    this.scope = scope;
+    this.revision = current.key;
     return [
       { id: this.fallbackVoiceId, name: 'Default', lang: MULTILINGUAL_LANG },
       ...voices.options.flatMap((voice) =>
@@ -68,8 +64,8 @@ export class NimiSpeechProvider implements SpeechProvider {
     ];
   }
 
-  pickDefaultVoice(voices: TTSVoice[]) {
-    return voices.find((voice) => voice.id !== this.fallbackVoiceId)?.id ?? this.fallbackVoiceId;
+  pickDefaultVoice(_voices: TTSVoice[]) {
+    return this.fallbackVoiceId;
   }
 
   groupVoices(voices: TTSVoice[]) {
@@ -80,23 +76,39 @@ export class NimiSpeechProvider implements SpeechProvider {
     return `${this.revision}/${this.wordHighlighting() ? 'word' : 'sentence'}`;
   }
 
-  async synthesize(request: SpeechSynthesisRequest, signal: AbortSignal) {
-    const scope = this.scope ?? getReadestNimiScope();
-    const active = AbortSignal.any([scope.signal, signal]);
+  get cacheSignal() {
+    return this.sessionSignal;
+  }
+
+  get downloadScope() {
+    return JSON.stringify([this.cacheScope(), TTSUtils.getVoicePreferences(this.id)]);
+  }
+
+  private async capture(signal: AbortSignal) {
+    this.sessionSignal?.throwIfAborted();
+    const scope = getReadestNimiScope();
+    const active = AbortSignal.any([scope.signal, slotSignal('speech'), signal]);
     active.throwIfAborted();
     const config = await scope.client.aiConfig.get({ slotId: SPEECH_SLOT_ID });
     active.throwIfAborted();
-    const revision = voiceConfiguration(config);
-    if (!revision)
+    const current = voiceConfiguration(config, scope.cacheNamespace);
+    if (!current)
       throw new SpeechSynthesisFatalError('Configure a speech model in Nimi to read aloud.');
-    if (this.revision && this.revision !== revision) {
+    if (this.sessionSignal && this.revision !== current.key) {
       throw new SpeechSynthesisFatalError('Speech settings changed. Restart Read Aloud.');
     }
+    return { scope, active, selection: current.selection };
+  }
+
+  async validateCache(signal: AbortSignal) {
+    await this.capture(signal);
+  }
+
+  async synthesize(request: SpeechSynthesisRequest, signal: AbortSignal) {
+    const { scope, active, selection } = await this.capture(signal);
     const result = await runRuntimeSpeechSynthesize({
       runtime: {
-        ai: createNimiLocalAppRuntimeScenarioJobClient(scope.client.ai, {
-          slotId: config.record?.slotId ?? SPEECH_SLOT_ID,
-        }),
+        ai: createNimiLocalAppRuntimeScenarioJobClient(scope.client.ai, { selection }),
       },
       appId: 'io.github.nimiplatform.readest',
       scenarioId: crypto.randomUUID(),

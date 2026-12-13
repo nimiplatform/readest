@@ -363,14 +363,18 @@ export class SqliteTTSCacheStore implements TTSCacheStore {
   // Ordered mark names for a section, from the timeline enumeration. An
   // identical re-registration keeps the recorded keys; a changed list (voice
   // or text changes reshape marks rarely; section edits do) resets them.
-  async registerSectionMarks(section: number, marks: string[]): Promise<void> {
+  async registerSectionMarks(section: number, marks: string[], scope?: string): Promise<void> {
     await this.#ensureSchema();
-    const fingerprint = md5(JSON.stringify(marks));
+    const fingerprint = (scope ? scope + ':' : '') + md5(JSON.stringify(marks));
     const existing = await this.#db.select<DatabaseRow & { fingerprint: string }>(
       'SELECT fingerprint FROM manifests WHERE section = ?',
       [section],
     );
     if (existing[0]?.fingerprint === fingerprint) return;
+    // Unlink only the active manifest. Earlier downloads remain in their packs.
+    if (scope && existing[0] && !existing[0].fingerprint.startsWith(scope + ':')) {
+      await this.#db.execute('UPDATE manifest_marks SET key = NULL WHERE section = ?', [section]);
+    }
     await this.#db.execute('INSERT OR REPLACE INTO manifests VALUES (?, ?, ?)', [
       section,
       fingerprint,
@@ -880,7 +884,9 @@ export class SqliteTTSCacheStore implements TTSCacheStore {
   // Per-section download status for the podcast UI. `recorded` is the count
   // of manifest sentences that have a cached key; `total` is the manifest
   // size; `packed` means the whole section compacted into a pack file.
-  async getSectionStatuses(): Promise<
+  async getSectionStatuses(
+    scope?: string,
+  ): Promise<
     Map<
       number,
       { total: number; recorded: number; packed: boolean; pinned: boolean; active: boolean }
@@ -913,7 +919,7 @@ export class SqliteTTSCacheStore implements TTSCacheStore {
     }
     const packed = await this.#db.select<DatabaseRow & { section: number }>(
       `SELECT DISTINCT p.section FROM packs p
-        JOIN manifests m ON m.section = p.section AND ${CURRENT_PACK_PREDICATE}`,
+        JOIN manifests m ON m.section = p.section AND ${scope ? 'p.fingerprint = m.fingerprint' : CURRENT_PACK_PREDICATE}`,
     );
     for (const row of packed) {
       const entry = out.get(row.section) ?? {
@@ -937,9 +943,17 @@ export class SqliteTTSCacheStore implements TTSCacheStore {
         pinned: false,
         active: false,
       };
-      entry.pinned = row.pinned === 1;
+      entry.pinned = row.pinned === 1 && (!scope || entry.packed);
       entry.active = row.active > 0;
       out.set(row.section, entry);
+    }
+    if (scope) {
+      const matching = await this.#db.select<DatabaseRow & { section: number }>(
+        'SELECT section FROM manifests WHERE fingerprint LIKE ?',
+        [scope + ':%'],
+      );
+      const current = new Set(matching.map((row) => row.section));
+      for (const section of out.keys()) if (!current.has(section)) out.delete(section);
     }
     return out;
   }
@@ -1119,6 +1133,8 @@ export class SqliteTTSCacheStore implements TTSCacheStore {
           [replacingKey],
         )
       )[0];
+      // A different Nimi selection is not a revision of the book. Keep the
+      // reader's pinned audio until they explicitly clear the download.
       const oldestPack = (
         await this.#db.select<
           DatabaseRow & { id: number; path: string; size: number; accessed_at: number }
@@ -1129,7 +1145,10 @@ export class SqliteTTSCacheStore implements TTSCacheStore {
                 JOIN manifests m ON m.section = ps.section
                WHERE ps.section = p.section
                  AND (ps.active > 0 OR ps.pinned = 1)
-                 AND ${CURRENT_PACK_PREDICATE}
+                 AND (${CURRENT_PACK_PREDICATE} OR (
+                   ps.pinned = 1 AND instr(m.fingerprint, ':') > 0 AND
+                   substr(p.fingerprint, 1, instr(p.fingerprint, ':')) != substr(m.fingerprint, 1, instr(m.fingerprint, ':'))
+                 ))
             )
             ORDER BY accessed_at ASC LIMIT 1`,
         )

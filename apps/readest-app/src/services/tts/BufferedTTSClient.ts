@@ -149,6 +149,8 @@ export class BufferedTTSClient implements TTSClient {
   }
 
   async init(): Promise<boolean> {
+    this.initialized = false;
+    this.voices = [];
     this.voices = await this.provider.getAllVoices();
     this.initialized = await this.provider.init();
     return this.initialized;
@@ -579,7 +581,14 @@ export class BufferedTTSClient implements TTSClient {
   }
 
   #preparedKey(req: SpeechSynthesisRequest, rate: number): string {
-    return JSON.stringify([req.lang, req.voice, req.pitch, req.text, rate]);
+    return JSON.stringify([
+      this.provider.cacheScope?.(req),
+      req.lang,
+      req.voice,
+      req.pitch,
+      req.text,
+      rate,
+    ]);
   }
 
   // Prepare a preloaded paragraph's first sentence now, so the paragraph
@@ -759,7 +768,7 @@ export class BufferedTTSClient implements TTSClient {
 
   registerSectionManifest(section: number, marks: string[]): Promise<void> | void {
     if (this.provider instanceof CachingProvider) {
-      return this.provider.registerSectionManifest(section, marks);
+      return this.provider.registerSectionManifest(section, marks, this.#pitch);
     }
   }
 
@@ -849,6 +858,7 @@ export class BufferedTTSClient implements TTSClient {
       );
       return false;
     }
+    if (signal?.aborted) return false;
     await this.provider.recordMark(section, ordinal, req);
     return true;
   }
@@ -888,7 +898,7 @@ export class BufferedTTSClient implements TTSClient {
     >
   > {
     if (!(this.provider instanceof CachingProvider)) return new Map();
-    return this.provider.getSectionStatuses();
+    return this.provider.getSectionStatuses(this.#pitch);
   }
 
   async getCacheBytes(): Promise<number> {

@@ -5,12 +5,16 @@ import { MULTILINGUAL_LANG } from '@/services/tts/types';
 
 const h = vi.hoisted(() => ({
   config: vi.fn(),
+  submit: vi.fn(),
   voices: vi.fn(),
   signal: new AbortController().signal,
 }));
 vi.mock('@/services/nimi/session', () => ({
   getReadestNimiScope: () => ({
-    client: { aiConfig: { get: h.config, listOptions: h.voices } },
+    client: {
+      aiConfig: { get: h.config, listOptions: h.voices },
+      ai: { scenarioJobs: { submit: h.submit } },
+    },
     signal: h.signal,
   }),
 }));
@@ -19,7 +23,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   h.config.mockResolvedValue({
     config: {},
-    revision: 'route-a',
+    revision: '1',
     effectiveSelections: [{ capabilityContract: 'audio.synthesize', state: 'ready' }],
   });
   h.voices.mockResolvedValue({
@@ -42,6 +46,37 @@ it('lists the active preset voices with their available languages', async () => 
     ['global', MULTILINGUAL_LANG],
   ]);
   expect(provider.groupVoices(voices)).toEqual([{ id: 'nimi-tts', name: 'Nimi', voices }]);
+  expect(provider.pickDefaultVoice(voices)).toBe(provider.fallbackVoiceId);
+});
+
+it('sends the captured speech selection through Kit and the SDK job adapter', async () => {
+  h.config.mockResolvedValue({
+    config: {},
+    revision: '6',
+    effectiveSelections: [
+      {
+        capabilityContract: 'audio.synthesize',
+        state: 'ready',
+        resource: { oneofKind: 'local', local: { loadoutRef: 'reader' } },
+        localLoadoutRevision: '9',
+      },
+    ],
+  });
+  h.submit.mockRejectedValue(new Error('test submission stopped'));
+  const provider = new NimiSpeechProvider();
+  await provider.getAllVoices();
+  await expect(
+    provider.synthesize({ text: 'A line.', voice: 'local-one', pitch: 1, lang: 'en-US' }, h.signal),
+  ).rejects.toThrow();
+  expect(h.submit).toHaveBeenCalledTimes(1);
+  expect(h.submit.mock.calls[0]?.[1]).toMatchObject({
+    selection: {
+      slotId: 'speech',
+      expectedRevision: '6',
+      expectedLocalLoadoutRef: 'reader',
+      expectedLocalLoadoutRevision: '9',
+    },
+  });
 });
 
 it('shows a failed catalog request and reloads it on the next explicit lookup', async () => {
@@ -57,7 +92,7 @@ it('requires a new speech session after its model selection changes', async () =
   await provider.getAllVoices();
   h.config.mockResolvedValue({
     config: {},
-    revision: 'route-b',
+    revision: '2',
     effectiveSelections: [{ capabilityContract: 'audio.synthesize', state: 'ready' }],
   });
   await expect(

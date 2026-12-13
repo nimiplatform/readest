@@ -16,8 +16,13 @@ vi.mock('ai', async (importOriginal) => {
     }),
   };
 });
+const reading = vi.hoisted(() => ({ key: 'A' }));
 vi.mock('@/services/ai/providers', () => ({
-  getReadingModel: async (abortSignal: AbortSignal) => ({ model: 'reading-test', abortSignal }),
+  getReadingModel: async (abortSignal: AbortSignal) => ({
+    model: 'reading-test',
+    abortSignal,
+    cacheKey: reading.key,
+  }),
 }));
 
 import {
@@ -211,6 +216,17 @@ describe('lookupInContext', () => {
       { ...input, after: 'at noon.' },
       new AbortController().signal,
     );
+    expect(generateTextMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('isolates a Nimi dictionary lookup by the current model and view', async () => {
+    const nimi = { ...translator, type: 'nimi' as const, id: 'nimi' };
+    const signal = new AbortController().signal;
+    generateTextMock.mockResolvedValue({ text: entryJson });
+    await lookupInContext(nimi, input, signal);
+    await lookupInContext(nimi, input, signal);
+    reading.key = 'B';
+    await lookupInContext(nimi, input, signal);
     expect(generateTextMock).toHaveBeenCalledTimes(2);
   });
 

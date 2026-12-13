@@ -1,4 +1,5 @@
 import { NimiSpeechProvider } from './providers/nimi';
+import { slotSignal } from '@/services/nimi/slots';
 import { AppService } from '@/types/system';
 import { genSSMLRaw } from '@/utils/ssml';
 import { TTSClient } from './TTSClient';
@@ -118,6 +119,7 @@ export const pronounceWord = async (
   const player = getPlayer();
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
   if (player && !isOffline) {
+    const speech = slotSignal('speech');
     try {
       const provider = new NimiSpeechProvider();
       const controller = new AbortController();
@@ -131,9 +133,9 @@ export const pronounceWord = async (
         },
         controller.signal,
       );
-      if (token !== requestToken) return;
+      if (token !== requestToken || speech.aborted) return;
       const buffer = await player.decode(data);
-      if (token !== requestToken) return;
+      if (token !== requestToken || speech.aborted) return;
       const generation = player.startSession((event) => {
         if (event.type === 'session-end') emit('ended');
         else if (event.type === 'context-error') emit('error');
@@ -143,7 +145,7 @@ export const pronounceWord = async (
       emit('playing');
       return;
     } catch (err) {
-      if (token !== requestToken) return;
+      if (token !== requestToken || speech.aborted) return;
       console.warn('[dict-tts] Nimi pronunciation failed, falling back', err);
     }
   }

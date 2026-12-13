@@ -16,12 +16,16 @@ vi.mock('ai', async (importOriginal) => ({
   ...(await importOriginal<typeof import('ai')>()),
   generateText: generateTextMock,
 }));
-const session = vi.hoisted(() => ({ current: new AbortController() }));
+const session = vi.hoisted(() => ({ current: new AbortController(), revision: 'one' }));
 vi.mock('@/services/nimi/session', () => ({
   getReadestNimiScope: () => ({ signal: session.current.signal }),
 }));
 vi.mock('@/services/ai/providers', () => ({
-  getReadingModel: async (abortSignal: AbortSignal) => ({ model: 'reading-test', abortSignal }),
+  getReadingModel: async () => ({
+    model: 'reading-test',
+    abortSignal: session.current.signal,
+    cacheKey: session.revision,
+  }),
 }));
 vi.mock('@/services/translators/cache', () => ({
   getFromCache: getFromCacheMock,
@@ -68,6 +72,8 @@ const deepl: CustomTranslator = {
 
 describe('custom translators in the registry and useTranslator', () => {
   beforeEach(() => {
+    session.current = new AbortController();
+    session.revision = 'one';
     generateTextMock.mockReset();
     getFromCacheMock.mockReset().mockResolvedValue(null);
     storeInCacheMock.mockReset().mockResolvedValue(undefined);
@@ -78,6 +84,39 @@ describe('custom translators in the registry and useTranslator', () => {
 
   it('exposes only Nimi even if old settings contain provider keys', () => {
     expect(getTranslators().map((t) => t.name)).toEqual(['custom:nimi']);
+  });
+
+  it('does not reuse a translation after a revision-only model change', async () => {
+    const entries = new Map<string, string>();
+    getFromCacheMock.mockImplementation(async (_text, _from, _to, key) => entries.get(key));
+    storeInCacheMock.mockImplementation(async (_text, value, _from, _to, key) =>
+      entries.set(key, value),
+    );
+    generateTextMock
+      .mockResolvedValueOnce({ text: 'Bonjour' })
+      .mockResolvedValueOnce({ text: 'Salut' });
+    const { result } = renderHook(() =>
+      useTranslator({ provider: 'custom:nimi', targetLang: 'fr' }),
+    );
+    await act(async () => {
+      expect(await result.current.translate(['Hello'])).toEqual(['Bonjour']);
+      expect(await result.current.translate(['Hello'])).toEqual(['Bonjour']);
+      session.revision = 'two';
+      expect(await result.current.translate(['Hello'])).toEqual(['Salut']);
+    });
+    expect(generateTextMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects cached translation when access ends during the lookup', async () => {
+    const { result } = renderHook(() =>
+      useTranslator({ provider: 'custom:nimi', targetLang: 'fr' }),
+    );
+    getFromCacheMock.mockImplementation(async () => {
+      session.current.abort();
+      return 'private';
+    });
+    await expect(result.current.translate(['Hello'])).rejects.toMatchObject({ name: 'AbortError' });
+    expect(generateTextMock).not.toHaveBeenCalled();
   });
 
   it('caches custom translations under a prompt-aware key and forwards the book context', async () => {

@@ -326,6 +326,23 @@ describe('SqliteTTSCacheStore pack compaction', () => {
     });
   });
 
+  test('a new speech selection cannot evict a pinned download made with another voice', async () => {
+    await store.registerSectionMarks(1, ['line'], 'first');
+    await store.put('first-audio', sentence(1));
+    await store.recordMarkKey(1, 0, 'first-audio');
+    await store.beginDownloadSections([1]);
+    await store.compact();
+    await store.completeDownloadSections([1]);
+    await store.registerSectionMarks(1, ['line'], 'second');
+    const tight = new SqliteTTSCacheStore(db, { budgetBytes: 70, now: () => clock.t++, packFs });
+    await tight.put('another', sentence(2));
+    expect(await store.get('first-audio')).not.toBeNull();
+    expect((await store.getSectionStatuses('second')).get(1)).toMatchObject({
+      packed: false,
+      pinned: false,
+    });
+  });
+
   test('a stale pack of a pinned section is evictable after a manifest rebuild', async () => {
     // v1 manifest + pack for section 1.
     await store.registerSectionMarks(1, ['m1', 'm2']);

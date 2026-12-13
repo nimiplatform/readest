@@ -1,3 +1,4 @@
+import type { getReadingModel } from '@/services/ai/providers';
 import { TranslatorName } from './providers';
 
 export interface TranslationProvider {
@@ -45,6 +46,7 @@ export interface TranslationProvider {
     useCache?: boolean,
     signal?: AbortSignal,
     context?: TranslationContext,
+    readingModel?: Awaited<ReturnType<typeof getReadingModel>>,
   ) => Promise<string[]>;
 }
 

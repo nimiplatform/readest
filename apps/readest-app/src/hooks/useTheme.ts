@@ -163,6 +163,7 @@ export const useTheme = ({
 
   useEffect(() => {
     const colorScheme = isDarkMode ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-nimi-scheme', colorScheme);
     document.documentElement.setAttribute('data-theme', `${themeColor}-${colorScheme}`);
     document.documentElement.style.setProperty('color-scheme', colorScheme);
     // Re-resolve the active key (an open panel's, if any) in the new palette.

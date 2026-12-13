@@ -213,12 +213,12 @@ describe('createNimiTranslator', () => {
     }
   });
 
-  it('uses a cache key that changes with the model and the prompt', () => {
+  it('keys the rendered prompt independently from obsolete provider model text', () => {
     const t = createNimiTranslator(config);
     const other = createNimiTranslator({ ...config, model: 'other' });
     const k1 = t.getCacheKey!('en', 'fr', {});
     expect(k1.startsWith('custom:abc#')).toBe(true);
-    expect(other.getCacheKey!('en', 'fr', {})).not.toBe(k1);
+    expect(other.getCacheKey!('en', 'fr', {})).toBe(k1);
     expect(t.getCacheKey!('en', 'fr', { bookTitle: 'X' })).not.toBe(k1);
   });
 });

@@ -26,12 +26,7 @@ export async function initReadestDesktopShell(): Promise<{
   if (!shell) throw new Error('Nimi shell failed to mount.');
   const unlistenMenu = await listenShell('nimi.chrome.command', (event) => {
     const payload = event?.payload as { commandId?: string } | undefined;
-    if (
-      payload?.commandId === 'app.nimi-account' &&
-      shell.session?.account.kind === 'home-managed'
-    ) {
-      void shell.session.account.openAccountOwner();
-    }
+    if (payload?.commandId === 'app.nimi-account') shell.openCenter({ section: 'account' });
   }).catch(() => () => undefined);
   return {
     shell,

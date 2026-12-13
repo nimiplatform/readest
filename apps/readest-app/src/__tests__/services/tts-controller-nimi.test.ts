@@ -103,6 +103,7 @@ vi.mock('foliate-js/overlayer.js', () => ({ Overlayer: { highlight: 'highlightFn
 vi.mock('@/utils/node', () => ({ createRejectFilter: vi.fn(() => () => 1) }));
 
 import { TTSController } from '@/services/tts/TTSController';
+import { invalidateSlot } from '@/services/nimi/slots';
 import { TTSUtils } from '@/services/tts/TTSUtils';
 import { CachingProvider } from '@/services/tts/providers/cache';
 import { createBookTTSCacheStore } from '@/services/tts/providers/bookCacheStore';
@@ -131,6 +132,20 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks());
 
 describe('construction', () => {
+  test('a speech change stops the old reader and refreshes voices without restarting it', async () => {
+    await controller.init();
+    const reader = nimi();
+    invalidateSlot('main');
+    expect(reader.stop).not.toHaveBeenCalled();
+    invalidateSlot('speech');
+    await vi.waitFor(() => expect(reader.init).toHaveBeenCalledTimes(2));
+    expect(reader.stop).toHaveBeenCalledOnce();
+    expect(reader.speak).not.toHaveBeenCalled();
+    await controller.shutdown();
+    invalidateSlot('speech');
+    expect(reader.init).toHaveBeenCalledTimes(2);
+  });
+
   test('Nimi speech uses the book cache when available', () => {
     expect(createBookTTSCacheStore).toHaveBeenCalledTimes(1);
     const provider = h.bufferedArgs[0]![0];

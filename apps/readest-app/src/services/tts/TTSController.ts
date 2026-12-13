@@ -22,6 +22,7 @@ import { expandRangeOverRuby } from '@/utils/ruby';
 import { WebSpeechClient } from './WebSpeechClient';
 import { NativeTTSClient } from './NativeTTSClient';
 import { NimiSpeechProvider } from './providers/nimi';
+import { slotSignal } from '@/services/nimi/slots';
 import { BufferedTTSClient } from './BufferedTTSClient';
 import { createBookTTSCacheStore } from './providers/bookCacheStore';
 import { CachingProvider } from './providers/cache';
@@ -305,6 +306,7 @@ export class TTSController extends EventTarget {
   ttsTargetLang: string = '';
   // The clients whose init succeeded, in priority order.
   #availableClients: TTSClient[] = [];
+  #speechSignal?: AbortSignal;
 
   options: TTSHighlightOptions = { style: 'highlight', color: 'gray' };
 
@@ -562,7 +564,35 @@ export class TTSController extends EventTarget {
     this.redispatchPosition();
   }
 
+  #watchSpeech() {
+    const signal = slotSignal('speech');
+    this.#speechSignal = signal;
+    signal.addEventListener('abort', this.#onSpeechChange, { once: true });
+  }
+
+  #onSpeechChange = () => {
+    this.#watchSpeech();
+    void this.#refreshSpeech().catch((error) => console.warn('Speech refresh failed', error));
+  };
+
+  async #refreshSpeech() {
+    const signal = this.#speechSignal;
+    const client = this.ttsNimiClient;
+    this.dispatchEvent(new Event('tts-download-scope-change'));
+    this.ttsNimiVoices = [];
+    this.#availableClients = this.#availableClients.filter((entry) => entry !== client);
+    if (this.ttsClient === client) await this.stop();
+    else await client.stop();
+    if (this.#speechSignal !== signal || !(await withinEngineTimeout(client.init(), false))) return;
+    const voices = await client.getAllVoices();
+    if (this.#speechSignal !== signal) return;
+    this.ttsNimiVoices = voices;
+    this.#availableClients.unshift(client);
+    this.dispatchEvent(new Event('tts-download-scope-change'));
+  }
+
   async init() {
+    this.#watchSpeech();
     const availableClients: TTSClient[] = [];
     this.#availableClients = availableClients;
     // Started together: each can take seconds (Edge synthesizes a probe
@@ -2486,6 +2516,7 @@ export class TTSController extends EventTarget {
       TTSUtils.setPreferredVoice(this.ttsClient.name, this.ttsLang, voiceId);
     }
     await this.ttsClient.setVoice(voiceId);
+    this.dispatchEvent(new Event('tts-download-scope-change'));
     // A different voice speaks at a different pace: re-estimate the timeline
     // under the new voice (measured durations are keyed per voice already).
     this.#sectionTimeline?.setVoice(this.ttsClient.getVoiceId());
@@ -2841,6 +2872,8 @@ export class TTSController extends EventTarget {
   }
 
   async shutdown() {
+    this.#speechSignal?.removeEventListener('abort', this.#onSpeechChange);
+    this.#speechSignal = undefined;
     stopAudioKeepAlive();
     await this.stop();
     // A controller replaced by a newer session leaves that session's text

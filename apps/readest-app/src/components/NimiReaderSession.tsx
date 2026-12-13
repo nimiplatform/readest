@@ -1,22 +1,16 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import type { NimiAppWebView, NimiShellElement } from '@nimiplatform/app-shell';
+import type { NimiAppWebView } from '@nimiplatform/app-shell';
 import { NimiThemeProvider, TooltipProvider } from '@nimiplatform/kit/ui';
 import { NimiAppChrome } from '@nimiplatform/kit/ui/app-chrome';
-import { attachReadestShell } from '@/services/nimi/session';
+import { attachReadestShell, readAdmittedWebView } from '@/services/nimi/session';
+import { useAIChatStore } from '@/store/aiChatStore';
 import { ReadestWebViewContext } from '@/services/nimi/web-view';
 import appPackage from '../../package.json';
 
-function toWebView(shell: NimiShellElement): NimiAppWebView {
-  return {
-    viewKey: shell.snapshot.webView?.viewKey ?? shell.scope?.viewKey ?? 'initial',
-    scope: shell.scope,
-  };
-}
-
 export default function NimiReaderSession({ children }: { children: ReactNode }) {
-  const [webView, setWebView] = useState<NimiAppWebView>({ viewKey: 'initial', scope: null });
+  const [webView, setWebView] = useState<NimiAppWebView | null>(null);
   const [ready, setReady] = useState(false);
   const [failure, setFailure] = useState<string>();
   const web = process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web';
@@ -40,8 +34,20 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
       disposeEntry = result.dispose;
       detachShell = attachReadestShell(shell);
 
+      let previous: string | undefined;
       const sync = () => {
-        setWebView(toWebView(shell));
+        const view = readAdmittedWebView(shell);
+        const identity = shell.snapshot.identity;
+        const key = web
+          ? view?.viewKey
+          : identity.status === 'signed-in'
+            ? identity.viewKey
+            : undefined;
+        if (previous && previous !== key) {
+          useAIChatStore.setState(useAIChatStore.getInitialState(), true);
+        }
+        previous = key;
+        setWebView(view);
       };
       sync();
       setReady(true);
@@ -67,7 +73,7 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
       detachShell?.();
       disposeEntry?.();
     };
-  }, []);
+  }, [web]);
 
   if (failure) return <p role='alert'>{failure}</p>;
   if (!ready) return null;
@@ -76,8 +82,9 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
     typeof navigator !== 'undefined' && navigator.language.startsWith('zh') ? 'zh' : 'en';
 
   if (web) {
+    if (!webView) return null;
     return (
-      <ReadestWebViewContext.Provider value={webView}>
+      <ReadestWebViewContext.Provider value={webView} key={webView.viewKey}>
         <div id='readest-workspace'>{children}</div>
       </ReadestWebViewContext.Provider>
     );

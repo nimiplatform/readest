@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { slotSignal } from '@/services/nimi/slots';
 import { FoliateView } from '@/types/view';
 import { UseTranslatorOptions } from '@/services/translators';
 import { useReaderStore } from '@/store/readerStore';
@@ -204,6 +205,7 @@ export function useTextTranslation(
 ) {
   const _ = useTranslation();
   const getViewSettings = useReaderStore((s) => s.getViewSettings);
+  const setViewSettings = useReaderStore((s) => s.setViewSettings);
   const setIsLoading = useReaderStore((s) => s.setIsLoading);
   const viewSettings = getViewSettings(bookKey);
   // Reactive: triggers translate-in-range on every page turn so the
@@ -289,6 +291,7 @@ export function useTextTranslation(
   };
 
   const hintInitialTranslating = () => {
+    if (!enabled.current) return;
     setIsLoading(bookKey, true);
     eventDispatcher.dispatch('hint', {
       bookKey,
@@ -336,6 +339,24 @@ export function useTextTranslation(
 
     translatedElements.current = [];
   };
+
+  useEffect(() => {
+    if (!viewSettings?.translationEnabled) return;
+    const signal = slotSignal('main');
+    const stop = () => {
+      enabled.current = false;
+      observerRefs.current.forEach((observer) => observer.disconnect());
+      observerRefs.current = [];
+      updateTranslation();
+      setIsLoading(bookKey, false);
+      const current = getViewSettings(bookKey);
+      if (current?.translationEnabled)
+        setViewSettings(bookKey, { ...current, translationEnabled: false });
+    };
+    signal.addEventListener('abort', stop, { once: true });
+    return () => signal.removeEventListener('abort', stop);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookKey, viewSettings?.translationEnabled]);
 
   const createTranslationObserver = (document: Document) => {
     const visibleElements = new Set<HTMLElement>();
@@ -468,7 +489,12 @@ export function useTextTranslation(
         return;
       }
       batchDOMUpdate(() => {
-        if (!enabled.current || el.querySelector('.translation-target')) return;
+        if (
+          generation !== translationGeneration.current ||
+          !enabled.current ||
+          el.querySelector('.translation-target')
+        )
+          return;
         updateSourceNodes(el);
         el.appendChild(wrapper);
         translatedElements.current.push(el);

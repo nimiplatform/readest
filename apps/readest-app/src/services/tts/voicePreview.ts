@@ -1,5 +1,6 @@
 import { useSettingsStore } from '@/store/settingsStore';
 import { NativeTTSClient } from './NativeTTSClient';
+import { slotSignal } from '@/services/nimi/slots';
 import { NimiSpeechProvider } from './providers/nimi';
 import { asTTSController, ttsSessionManager } from './TTSSessionManager';
 
@@ -171,6 +172,7 @@ export const playVoicePreview = async (
     onStart();
     return getNativeClient().preview(voiceId, text, lang, rate, signal);
   }
+  signal = AbortSignal.any([signal, slotSignal('speech')]);
   const provider = new NimiSpeechProvider();
   if (engine !== provider.id) throw new Error(`No preview for ${engine}`);
   const { audio: data } = await provider.synthesize(

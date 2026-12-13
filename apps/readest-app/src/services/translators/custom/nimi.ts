@@ -1,4 +1,5 @@
 import { getReadestNimiScope } from '@/services/nimi/session';
+import { slotSignal } from '@/services/nimi/slots';
 import { getReadingModel } from '@/services/ai/providers';
 import { getPromptTemplate } from '@/store/customTranslatorStore';
 import { md5Fingerprint } from '@/utils/md5';
@@ -19,7 +20,10 @@ const batchRules = (n: number) =>
   `Translate every block and output exactly ${n} blocks in the same order, each starting with its original [n] marker line. ` +
   'Output only the translations, without explanations or notes.';
 
+type ReadingModel = Awaited<ReturnType<typeof getReadingModel>>;
+
 interface Item {
+  readingModel?: ReadingModel;
   text: string;
   resolve: (text: string) => void;
   reject: (err: unknown) => void;
@@ -47,6 +51,7 @@ export const generateChatText = async (
   options: {
     system: string;
     prompt: string;
+    readingModel?: ReadingModel;
     maxOutputTokens?: number;
     maxRetries: number;
     abortSignal: AbortSignal;
@@ -56,7 +61,13 @@ export const generateChatText = async (
   },
 ): Promise<string> => {
   const { generateText, streamText, Output } = await loadSDK();
-  const request = await getReadingModel(options.abortSignal);
+  const request = options.readingModel
+    ? {
+        ...options.readingModel,
+        abortSignal: AbortSignal.any([options.abortSignal, options.readingModel.abortSignal]),
+      }
+    : await getReadingModel(options.abortSignal);
+  request.abortSignal.throwIfAborted();
   const argumentsForModel = {
     ...request,
     system: options.system,
@@ -121,6 +132,7 @@ export const createNimiTranslator = (config: CustomTranslator): TranslationProvi
     system: string,
     prompt: string,
     signal: AbortSignal,
+    readingModel?: ReadingModel,
   ): Promise<string> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -128,6 +140,7 @@ export const createNimiTranslator = (config: CustomTranslator): TranslationProvi
       const text = await generateChatText(config, {
         system,
         prompt,
+        readingModel,
         maxRetries: 0,
         abortSignal: AbortSignal.any([signal, controller.signal]),
       });
@@ -141,11 +154,23 @@ export const createNimiTranslator = (config: CustomTranslator): TranslationProvi
 
   const translateBatch = async (system: string, items: Item[], signal: AbortSignal) => {
     if (items.length === 1) {
-      items[0]!.resolve(await callModel(`${system}\n\n${SINGLE_RULES}`, items[0]!.text, signal));
+      items[0]!.resolve(
+        await callModel(
+          `${system}\n\n${SINGLE_RULES}`,
+          items[0]!.text,
+          signal,
+          items[0]!.readingModel,
+        ),
+      );
       return;
     }
     const prompt = items.map((item, i) => `[${i + 1}]\n${item.text}`).join('\n\n');
-    const reply = await callModel(`${system}\n\n${batchRules(items.length)}`, prompt, signal);
+    const reply = await callModel(
+      `${system}\n\n${batchRules(items.length)}`,
+      prompt,
+      signal,
+      items[0]!.readingModel,
+    );
     const blocks = splitNumbered(reply, items.length);
     if (blocks) {
       items.forEach((item, i) => item.resolve(blocks[i]!));
@@ -155,7 +180,14 @@ export const createNimiTranslator = (config: CustomTranslator): TranslationProvi
     await Promise.all(
       items.map(async (item) => {
         try {
-          item.resolve(await callModel(`${system}\n\n${SINGLE_RULES}`, item.text, item.signal));
+          item.resolve(
+            await callModel(
+              `${system}\n\n${SINGLE_RULES}`,
+              item.text,
+              item.signal,
+              item.readingModel,
+            ),
+          );
         } catch (err) {
           item.reject(err);
         }
@@ -188,28 +220,29 @@ export const createNimiTranslator = (config: CustomTranslator): TranslationProvi
     }
   };
 
-  const flush = (system: string) => {
-    const batch = pending.get(system);
+  const flush = (key: string) => {
+    const batch = pending.get(key);
     if (!batch) return;
     clearTimeout(batch.timer);
-    pending.delete(system);
+    pending.delete(key);
     queue.push(batch);
     pump();
   };
 
   const enqueue = (system: string, item: Item) => {
-    const batch = pending.get(system);
+    const key = JSON.stringify([system, item.readingModel?.cacheKey]);
+    const batch = pending.get(key);
     if (
       batch &&
       (batch.items.length >= MAX_BATCH_ITEMS || batch.chars + item.text.length > MAX_BATCH_CHARS)
     ) {
-      flush(system);
+      flush(key);
     }
-    let current = pending.get(system);
+    let current = pending.get(key);
     if (!current) {
       current = { system, items: [], chars: 0 };
-      current.timer = setTimeout(() => flush(system), BATCH_DELAY_MS);
-      pending.set(system, current);
+      current.timer = setTimeout(() => flush(key), BATCH_DELAY_MS);
+      pending.set(key, current);
     }
     current.items.push(item);
     current.chars += item.text.length;
@@ -221,16 +254,29 @@ export const createNimiTranslator = (config: CustomTranslator): TranslationProvi
     concurrency: 16,
     getCacheKey: (sourceLang, targetLang, context) =>
       `${CUSTOM_TRANSLATOR_PREFIX}${config.id}#${md5Fingerprint(
-        `${config.model}\n${renderSystem(sourceLang, targetLang, context)}`,
+        renderSystem(sourceLang, targetLang, context),
       )}`,
-    translate: async (texts, sourceLang, targetLang, _token, _useCache, signal, context) => {
+    translate: async (
+      texts,
+      sourceLang,
+      targetLang,
+      _token,
+      _useCache,
+      signal,
+      context,
+      readingModel,
+    ) => {
       const scope = getReadestNimiScope();
-      const active = signal ? AbortSignal.any([scope.signal, signal]) : scope.signal;
+      const active = AbortSignal.any([
+        scope.signal,
+        slotSignal('main'),
+        ...(signal ? [signal] : []),
+      ]);
       active.throwIfAborted();
       const system = renderSystem(sourceLang, targetLang, context);
       const queueText = (text: string) =>
         new Promise<string>((resolve, reject) => {
-          const item: Item = { text, resolve, reject, signal: active };
+          const item: Item = { text, resolve, reject, signal: active, readingModel };
           enqueue(system, item);
         });
       const results = texts.map((text) => {

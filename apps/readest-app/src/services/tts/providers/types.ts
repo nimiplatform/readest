@@ -107,6 +107,10 @@ export interface SpeechProvider {
   // (a user-edited model or style prompt): part of the cache key, so editing
   // them never replays audio made under the old settings.
   cacheScope?(req: SpeechSynthesisRequest): string;
+  // A cached hit must still belong to the active session and configuration.
+  readonly cacheSignal?: AbortSignal;
+  readonly downloadScope?: string;
+  validateCache?(signal: AbortSignal): Promise<void>;
   // Release provider resources (network handles, cache databases) when the
   // owning client shuts down.
   shutdown?(): Promise<void>;

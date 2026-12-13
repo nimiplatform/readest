@@ -15,6 +15,7 @@ import {
 import { getTTSCacheConfig, setTTSCacheConfig } from '@/services/tts/providers/bookCacheStore';
 import { TTSUtils } from '@/services/tts/TTSUtils';
 import { loadVoiceLibrary, type VoiceLibrary } from '@/services/tts/voiceLibrary';
+import { slotSignal } from '@/services/nimi/slots';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { getVoiceLanguageName } from '@/components/tts/VoiceList';
 import {
@@ -140,12 +141,21 @@ const TTSPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }
 
   // Every engine's voices, for the Voices page and to name the default here.
   useEffect(() => {
+    let active: AbortSignal;
     let current = true;
-    loadVoiceLibrary({
-      appService,
-    }).then((library) => current && setVoiceLibrary(library));
+    const refresh = () => {
+      const signal = slotSignal('speech');
+      active = signal;
+      signal.addEventListener('abort', refresh, { once: true });
+      setVoiceLibrary(null);
+      void loadVoiceLibrary({ appService }).then((library) => {
+        if (current && !signal.aborted) setVoiceLibrary(library);
+      });
+    };
+    refresh();
     return () => {
       current = false;
+      active.removeEventListener('abort', refresh);
     };
   }, [appService]);
 

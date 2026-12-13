@@ -1,5 +1,7 @@
 import { createNimiLocalAppVercelLanguageModel } from '@nimiplatform/sdk-adapter-vercel-ai';
+import { md5Fingerprint } from '@/utils/md5';
 import { getReadestNimiScope } from '@/services/nimi/session';
+import { readerSelection, slotSignal } from '@/services/nimi/slots';
 
 const MAIN_SLOT_ID = 'main';
 const EMBED_SLOT_ID = 'embed';
@@ -7,7 +9,11 @@ const EMBED_SLOT_ID = 'embed';
 /** Capture a single AIConfig revision for every model step in this turn. */
 export async function getReadingModel(signal?: AbortSignal) {
   const scope = getReadestNimiScope();
-  const abortSignal = signal ? AbortSignal.any([scope.signal, signal]) : scope.signal;
+  const abortSignal = AbortSignal.any([
+    scope.signal,
+    slotSignal('main'),
+    ...(signal ? [signal] : []),
+  ]);
   abortSignal.throwIfAborted();
   const snapshot = await scope.client.aiConfig.get({ slotId: MAIN_SLOT_ID });
   abortSignal.throwIfAborted();
@@ -17,20 +23,13 @@ export async function getReadingModel(signal?: AbortSignal) {
   if (!snapshot.config || selection?.state !== 'ready') {
     throw new Error('Configure a text model in Nimi to use the reading assistant.');
   }
+  const target = readerSelection(MAIN_SLOT_ID, snapshot.revision, selection);
   return {
+    cacheKey: md5Fingerprint(JSON.stringify([scope.cacheNamespace, target])),
     model: createNimiLocalAppVercelLanguageModel({
       ai: scope.client.ai,
       executionMode: 'stream',
-      selection: {
-        slotId: snapshot.record?.slotId ?? MAIN_SLOT_ID,
-        expectedRevision: snapshot.revision,
-        ...(selection.resource?.oneofKind === 'local' && selection.localLoadoutRevision
-          ? {
-              expectedLocalLoadoutRef: selection.resource.local.loadoutRef,
-              expectedLocalLoadoutRevision: selection.localLoadoutRevision,
-            }
-          : {}),
-      },
+      selection: target,
     }),
     abortSignal,
     contextWindow: selection.capabilityProfile?.contextWindowTokens,
@@ -39,7 +38,11 @@ export async function getReadingModel(signal?: AbortSignal) {
 
 export function captureBookEmbedding(signal?: AbortSignal) {
   const scope = getReadestNimiScope();
-  const abortSignal = signal ? AbortSignal.any([scope.signal, signal]) : scope.signal;
+  const abortSignal = AbortSignal.any([
+    scope.signal,
+    slotSignal('embed'),
+    ...(signal ? [signal] : []),
+  ]);
   let spaceId: string | undefined;
   let dimension: number | undefined;
   return {

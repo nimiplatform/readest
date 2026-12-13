@@ -1419,6 +1419,9 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
     throttle(async (voice: string, lang: string, resume?: boolean) => {
       const ttsController = ttsControllerRef.current;
       if (ttsController) {
+        if (process.env['NEXT_PUBLIC_NIMI_CARRIER']) {
+          ttsDownloadManager.restartBook(getBookHashFromKey(bookKey));
+        }
         if (ttsController.state === 'playing' || resume) {
           // In the browser on iOS the silent element is released while Web
           // Speech reads, and the start() below, after these awaits, may be
@@ -1435,7 +1438,9 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         syncClientCapabilities();
         // Audio is cached per voice: a running download of this book starts
         // over with the new one instead of finishing the old voice's.
-        ttsDownloadManager.restartBook(getBookHashFromKey(bookKey));
+        if (!process.env['NEXT_PUBLIC_NIMI_CARRIER']) {
+          ttsDownloadManager.restartBook(getBookHashFromKey(bookKey));
+        }
       }
     }, 3000),
     [],

@@ -39,6 +39,29 @@ describe('SqliteTTSCacheStore', () => {
     expect(status).toMatchObject({ total: 251, recorded: 1 });
   });
 
+  test('only reports a packed section as reusable under its synthesis settings', async () => {
+    const store = makeStore(1024 * 1024);
+    await store.registerSectionMarks(4, ['one'], 'old');
+    await store.put('old-audio', entry(8));
+    await store.recordMarkKey(4, 0, 'old-audio');
+    await store.beginDownloadSections([4]);
+    await db.execute(`INSERT INTO packs (section, fingerprint, keys_fingerprint, path, size, created_at, accessed_at)
+      SELECT 4, fingerprint, 'old-keys', 'sample.mp3', 8, 1, 1 FROM manifests WHERE section = 4`);
+    await store.completeDownloadSections([4]);
+    expect((await store.getSectionStatuses('old')).get(4)).toMatchObject({
+      packed: true,
+      pinned: true,
+    });
+    expect((await store.getSectionStatuses('new')).has(4)).toBe(false);
+    await store.registerSectionMarks(4, ['one'], 'new');
+    expect((await store.getSectionStatuses('new')).get(4)).toMatchObject({
+      recorded: 0,
+      packed: false,
+      pinned: false,
+    });
+    expect(await store.get('old-audio')).not.toBeNull();
+  });
+
   test('tells which keys are cached in one query, however many', async () => {
     const store = makeStore(1024 * 1024);
     await store.put('a', entry(8));

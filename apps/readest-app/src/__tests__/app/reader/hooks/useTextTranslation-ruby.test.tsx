@@ -1,6 +1,7 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useTextTranslation } from '@/app/reader/hooks/useTextTranslation';
+import { invalidateSlot } from '@/services/nimi/slots';
 
 const mocks = vi.hoisted(() => ({
   preservesMarkup: false,
@@ -12,11 +13,16 @@ const mocks = vi.hoisted(() => ({
     showTranslateSource: true,
   },
   setIsLoading: vi.fn(),
+  setViewSettings: vi.fn(),
 }));
 
 vi.mock('@/store/readerStore', () => ({
   useReaderStore: (select: (state: unknown) => unknown) =>
-    select({ getViewSettings: () => mocks.settings, setIsLoading: mocks.setIsLoading }),
+    select({
+      getViewSettings: () => mocks.settings,
+      setIsLoading: mocks.setIsLoading,
+      setViewSettings: mocks.setViewSettings,
+    }),
 }));
 vi.mock('@/store/bookDataStore', () => ({ useBookDataStore: () => undefined }));
 vi.mock('@/store/readerProgressStore', () => ({ useBookProgress: () => null }));
@@ -80,6 +86,42 @@ const translatePage = async (markup: string) => {
 };
 
 describe('page translation with ruby', () => {
+  it('drops waiting paragraphs and unpainted translations when the text model changes', async () => {
+    const view = document.createElement('div');
+    view.innerHTML = Array.from({ length: 20 }, (_, i) => `<p>Paragraph ${i}.</p>`).join('');
+    const pending = Promise.withResolvers<string[]>();
+    mocks.translate.mockImplementation(() => pending.promise);
+    renderHook(() => useTextTranslation('book', view));
+    await act(async () => {
+      observers.forEach((observer) => observer.intersect());
+      expect(mocks.translate).toHaveBeenCalledTimes(5);
+      invalidateSlot('main');
+      pending.resolve(['stale']);
+      await vi.advanceTimersByTimeAsync(60);
+    });
+    expect(mocks.translate).toHaveBeenCalledTimes(5);
+    expect(view.querySelector('.translation-target')).toBeNull();
+    expect(mocks.setViewSettings).toHaveBeenCalledWith(
+      'book',
+      expect.objectContaining({ translationEnabled: false }),
+    );
+    mocks.translate.mockImplementation(async () => ['译文']);
+  });
+
+  it('withdraws translated text awaiting its DOM batch when a slot is cleared', async () => {
+    const view = document.createElement('div');
+    view.innerHTML = '<p>Original text.</p>';
+    renderHook(() => useTextTranslation('book', view));
+    await act(async () => {
+      observers.forEach((observer) => observer.intersect());
+      await vi.advanceTimersByTimeAsync(10);
+      expect(mocks.translate).toHaveBeenCalledOnce();
+      invalidateSlot('main');
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(view.textContent).toBe('Original text.');
+    expect(view.querySelector('.translation-target')).toBeNull();
+  });
   it.each([
     false,
     true,

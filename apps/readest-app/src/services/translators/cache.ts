@@ -17,6 +17,13 @@ interface CacheEntry {
 const memoryCache: TranslationCache = {};
 const memoryTimestamps: Record<string, number> = {};
 
+export function releaseTranslationMemory() {
+  for (const key of Object.keys(memoryCache)) {
+    delete memoryCache[key];
+    delete memoryTimestamps[key];
+  }
+}
+
 const openDatabase = (): Promise<IDBDatabase> => {
   return new Promise((resolve, reject) => {
     if (!window.indexedDB) {
@@ -158,6 +165,7 @@ export const getFromCache = async (
   sourceLang: string,
   targetLang: string,
   provider: string,
+  signal?: AbortSignal,
 ): Promise<string | null> => {
   if (!text?.trim()) return null;
 
@@ -176,7 +184,7 @@ export const getFromCache = async (
     return new Promise((resolve) => {
       request.onsuccess = () => {
         const entry = request.result as CacheEntry;
-        if (entry) {
+        if (entry && !signal?.aborted) {
           memoryCache[key] = entry.translation;
           memoryTimestamps[key] = entry.timestamp;
           resolve(entry.translation);
@@ -205,8 +213,9 @@ export const storeInCache = async (
   sourceLang: string,
   targetLang: string,
   provider: string,
+  signal?: AbortSignal,
 ): Promise<void> => {
-  if (!text?.trim() || !translation) return;
+  if (signal?.aborted || !text?.trim() || !translation) return;
 
   const key = getCacheKey(text, sourceLang, targetLang, provider);
   const timestamp = Date.now();
@@ -216,6 +225,10 @@ export const storeInCache = async (
 
   try {
     const db = await openDatabase();
+    if (signal?.aborted) {
+      db.close();
+      return;
+    }
     const transaction = db.transaction(STORE_NAME, 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
 
@@ -257,10 +270,7 @@ export const clearCache = async (filter?: CacheFilterOptions): Promise<number> =
 
   if (!filter) {
     const count = Object.keys(memoryCache).length;
-    Object.keys(memoryCache).forEach((key) => {
-      delete memoryCache[key];
-      delete memoryTimestamps[key];
-    });
+    releaseTranslationMemory();
     deletedCount = count;
   } else {
     const keysToDelete: string[] = [];
@@ -576,7 +586,8 @@ export const initCache = async (
 let cleanupFunction: (() => void) | null = null;
 
 if (typeof window !== 'undefined') {
-  initCache().then((cleanup) => {
+  // Nimi reads only entries for the admitted view and the current text model.
+  initCache({ preload: !process.env['NEXT_PUBLIC_NIMI_CARRIER'] }).then((cleanup) => {
     cleanupFunction = cleanup;
   });
 

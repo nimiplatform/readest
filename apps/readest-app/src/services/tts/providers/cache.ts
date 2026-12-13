@@ -40,7 +40,7 @@ export interface TTSCacheStore {
   ): Promise<void>;
   // Section manifest hooks (see the pack-compaction design): ordered mark
   // labels per section, and the observed synthesis key per sentence ordinal.
-  registerSectionMarks?(section: number, marks: string[]): Promise<void>;
+  registerSectionMarks?(section: number, marks: string[], scope?: string): Promise<void>;
   recordMarkKey?(section: number, ordinal: number, key: string): Promise<void>;
   // recordMarkKey for many ordinals of a section at once.
   recordMarkKeys?(section: number, marks: { ordinal: number; key: string }[]): Promise<void>;
@@ -54,7 +54,9 @@ export interface TTSCacheStore {
   // Returns the pack count (SqliteTTSCacheStore) or void (BookTTSCacheStore).
   compact?(): Promise<number | void>;
   // Per-section download status + total size, for the podcast UI.
-  getSectionStatuses?(): Promise<
+  getSectionStatuses?(
+    scope?: string,
+  ): Promise<
     Map<
       number,
       { total: number; recorded: number; packed: boolean; pinned: boolean; active: boolean }
@@ -119,6 +121,10 @@ export class CachingProvider implements SpeechProvider {
     return this.#inner.id;
   }
 
+  cacheScope(req: SpeechSynthesisRequest): string {
+    return this.#inner.cacheScope?.(req) ?? '';
+  }
+
   #key(req: SpeechSynthesisRequest): string {
     const scope = this.#inner.cacheScope?.(req);
     return computeTTSCacheKey(scope ? `${this.#inner.id}#${scope}` : this.#inner.id, req);
@@ -157,6 +163,12 @@ export class CachingProvider implements SpeechProvider {
   }
 
   getAllVoices(): Promise<TTSVoice[]> {
+    if (this.#inner.cacheSignal?.aborted) {
+      this.#recent.clear();
+      this.#recentBytes = 0;
+      this.#inflight.clear();
+      this.#inflightReqs.clear();
+    }
     return this.#inner.getAllVoices();
   }
 
@@ -235,21 +247,31 @@ export class CachingProvider implements SpeechProvider {
     if (this.#inner.cacheable === false) {
       return this.#inner.synthesize(req, signal, options);
     }
+    if (this.#inner.cacheSignal) {
+      signal = AbortSignal.any([signal, this.#inner.cacheSignal]);
+      signal.throwIfAborted();
+    }
     const key = this.#key(req);
     const pending = this.#inflight.get(key);
     if (pending) {
       // Joiners get their own buffer: decodeAudioData detaches its input.
-      return pending.then((result) => ({ ...result, audio: result.audio.slice(0) }));
+      const result = await pending;
+      if (this.#inner.cacheSignal) signal.throwIfAborted();
+      return { ...result, audio: result.audio.slice(0) };
     }
     const promise = this.#getOrSynthesize(key, req, signal, options);
     this.#inflight.set(key, promise);
     this.#inflightReqs.set(key, req);
     try {
-      return await promise;
+      const result = await promise;
+      if (this.#inner.cacheSignal) signal.throwIfAborted();
+      return result;
     } finally {
       // Always cleared — a failed slot must not poison the retry path.
-      this.#inflight.delete(key);
-      this.#inflightReqs.delete(key);
+      if (this.#inflight.get(key) === promise) {
+        this.#inflight.delete(key);
+        this.#inflightReqs.delete(key);
+      }
     }
   }
 
@@ -259,18 +281,23 @@ export class CachingProvider implements SpeechProvider {
     signal: AbortSignal,
     options?: PrefetchOptions,
   ): Promise<SpeechSynthesisResult> {
-    const recent = this.#recent.get(key);
-    if (recent) return this.#served(req, recent);
-    try {
-      const cached = await this.#store.get(key);
-      if (cached) {
-        this.#remember(key, cached);
-        return this.#served(req, cached);
+    let cached = this.#recent.get(key);
+    if (!cached) {
+      try {
+        cached = (await this.#store.get(key)) ?? undefined;
+      } catch (err) {
+        console.warn('TTS cache read failed; synthesizing instead', err);
       }
-    } catch (err) {
-      console.warn('TTS cache read failed; synthesizing instead', err);
+    }
+    if (this.#inner.cacheSignal) signal.throwIfAborted();
+    if (cached) {
+      if (this.#inner.validateCache) await this.#inner.validateCache(signal);
+      if (this.#inner.cacheSignal) signal.throwIfAborted();
+      this.#remember(key, cached);
+      return this.#served(req, cached);
     }
     const result = await this.#inner.synthesize(req, signal, options);
+    if (this.#inner.cacheSignal) signal.throwIfAborted();
     this.#remember(key, result);
     try {
       await this.#store.put(
@@ -316,12 +343,15 @@ export class CachingProvider implements SpeechProvider {
     if (this.#inner.cacheable === false || !this.#store.cachedKeys || !this.#store.recordMarkKeys) {
       return new Set();
     }
+    const active = this.#inner.cacheSignal;
+    if (active && this.#inner.validateCache) await this.#inner.validateCache(active);
     const keyed = sentences.map(({ ordinal, req }) => ({
       ordinal,
       key: this.#key(req),
     }));
     try {
       const stored = await this.#store.cachedKeys(keyed.map(({ key }) => key));
+      if (active?.aborted) return new Set();
       const hits = keyed.filter(({ key }) => stored.has(key));
       if (hits.length) await this.#store.recordMarkKeys(section, hits);
       return new Set(hits.map(({ ordinal }) => ordinal));
@@ -332,10 +362,17 @@ export class CachingProvider implements SpeechProvider {
   }
 
   // Ordered sentence labels for a section, from the timeline enumeration.
-  async registerSectionManifest(section: number, marks: string[]): Promise<void> {
-    await this.#store.registerSectionMarks?.(section, marks).catch((err) => {
-      console.warn('TTS cache manifest registration failed', err);
-    });
+  #downloadScope(pitch: number): string | undefined {
+    const scope = this.#inner.downloadScope;
+    return scope && md5(JSON.stringify([scope, pitch]));
+  }
+
+  async registerSectionManifest(section: number, marks: string[], pitch = 1): Promise<void> {
+    await this.#store
+      .registerSectionMarks?.(section, marks, this.#downloadScope(pitch))
+      .catch((err) => {
+        console.warn('TTS cache manifest registration failed', err);
+      });
   }
 
   // The sentence at this ordinal audibly played from this synthesis request;
@@ -372,13 +409,24 @@ export class CachingProvider implements SpeechProvider {
     await this.#store.compact?.();
   }
 
-  async getSectionStatuses(): Promise<
+  async getSectionStatuses(
+    pitch = 1,
+  ): Promise<
     Map<
       number,
       { total: number; recorded: number; packed: boolean; pinned: boolean; active: boolean }
     >
   > {
-    return (await this.#store.getSectionStatuses?.()) ?? new Map();
+    const signal = this.#inner.cacheSignal;
+    if (signal && this.#inner.validateCache) {
+      try {
+        await this.#inner.validateCache(signal);
+      } catch {
+        return new Map();
+      }
+    }
+    const statuses = await this.#store.getSectionStatuses?.(this.#downloadScope(pitch));
+    return signal?.aborted ? new Map() : (statuses ?? new Map());
   }
 
   async getSectionDurations(section: number, voice: string): Promise<Map<number, number>> {
@@ -395,6 +443,8 @@ export class CachingProvider implements SpeechProvider {
   }
 
   async shutdown(): Promise<void> {
+    this.#recent.clear();
+    this.#recentBytes = 0;
     await this.#inner.shutdown?.();
     try {
       await this.#store.close?.();

@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { useTTSDownloadStore } from '@/store/ttsDownloadStore';
 import { TTSDownloadManager } from '@/services/tts/ttsDownloadManager';
+import { invalidateSlot } from '@/services/nimi/slots';
 import type { TTSController } from '@/services/tts/TTSController';
 import type { DownloadChapter } from '@/services/tts/downloadChapters';
 import type { SectionDownloadProgress } from '@/services/tts/TTSDownloader';
@@ -71,8 +72,34 @@ describe('TTSDownloadManager', () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     useTTSDownloadStore.setState({ items: {} });
     localStorage.clear();
+  });
+
+  test('Nimi cancels active and queued chapters on speech invalidation without replaying saved work', async () => {
+    vi.stubEnv('NEXT_PUBLIC_NIMI_CARRIER', 'native');
+    const { downloader, controller, cancelDownloadSections } = makeController();
+    const manager = new TTSDownloadManager();
+    const legacy = { id: 'book:old', bookHash: 'book', chapterKey: 'old', status: 'pending' };
+    localStorage.setItem(QUEUE_KEY, JSON.stringify({ items: { [legacy.id]: legacy } }));
+    const finish = Promise.withResolvers<void>();
+    downloader.download.mockImplementationOnce(() => finish.promise);
+    manager.attachController('book', () => controller);
+    expect(useTTSDownloadStore.getState().itemsForBook('book')).toEqual([]);
+    manager.queueAll('book', [chapter('a', 0, 1), chapter('b', 1, 2)]);
+    await vi.waitFor(() => expect(downloader.download).toHaveBeenCalledOnce());
+    const signal = downloader.download.mock.calls[0]![2] as AbortSignal;
+    invalidateSlot('main');
+    expect(signal.aborted).toBe(false);
+    invalidateSlot('speech');
+    expect(signal.aborted).toBe(true);
+    finish.resolve();
+    await vi.waitFor(() => expect(cancelDownloadSections).toHaveBeenCalledOnce());
+    expect(useTTSDownloadStore.getState().itemsForBook('book')).toEqual([]);
+    manager.attachController('book', () => controller);
+    expect(downloader.download).toHaveBeenCalledOnce();
+    invalidateSlot('speech');
   });
 
   test('processes queued chapters in order, one at a time', async () => {
@@ -94,6 +121,22 @@ describe('TTSDownloadManager', () => {
     );
     expect(beginDownloadSections.mock.calls).toEqual([[[0, 1]], [[2]]]);
     expect(completeDownloadSections.mock.calls).toEqual([[[0, 1]], [[2]]]);
+  });
+
+  test('withdraws Nimi retries after a voice change', async () => {
+    vi.stubEnv('NEXT_PUBLIC_NIMI_CARRIER', 'native');
+    const { downloader, controller } = makeController();
+    const manager = new TTSDownloadManager();
+    downloader.download.mockRejectedValueOnce(new Error('offline'));
+    manager.attachController('book', () => controller);
+    manager.queueChapter('book', chapter('a', 0, 1));
+    await vi.waitFor(() =>
+      expect(useTTSDownloadStore.getState().itemForChapter('book', 'a')?.retries).toBe(1),
+    );
+    manager.restartBook('book');
+    expect(useTTSDownloadStore.getState().itemsForBook('book')).toEqual([]);
+    invalidateSlot('speech');
+    expect(downloader.download).toHaveBeenCalledOnce();
   });
 
   test('a chapter already pending or active is not queued twice', async () => {

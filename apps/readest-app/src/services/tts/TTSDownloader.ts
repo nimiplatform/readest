@@ -93,6 +93,7 @@ export class TTSDownloader {
     for (const sectionIndex of sectionIndexes) {
       if (signal?.aborted) break;
       const sentences = await this.#enumerator.enumerateSection(sectionIndex);
+      if (signal?.aborted) break;
       if (!sentences) {
         console.warn('[TTS] download section failed to enumerate', sectionIndex);
         skipped.push(sectionIndex);
@@ -106,11 +107,13 @@ export class TTSDownloader {
         sectionIndex,
         sentences.map((s) => s.label),
       );
+      if (signal?.aborted) break;
 
       // Progress counts sentences in the cache. Those already there (an
       // earlier run, listening, a synced pack) count at once and are not
       // synthesized again, so a retry resumes instead of starting over.
       const cached = (await this.#warmer.cachedSentences?.(sectionIndex, sentences)) ?? new Set();
+      if (signal?.aborted) break;
       const missing = sentences.filter((s) => !cached.has(s.ordinal));
       let done = sentences.length - missing.length;
       let synthesized = 0;
@@ -131,6 +134,7 @@ export class TTSDownloader {
         missing.map(({ lang, text }) => ({ lang, text })),
         signal,
       );
+      if (signal?.aborted) break;
 
       let failed = false;
       let aborted = false;

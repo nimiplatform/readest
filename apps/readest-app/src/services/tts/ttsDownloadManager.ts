@@ -12,6 +12,7 @@
 
 import type { TTSDownloadItem } from '@/store/ttsDownloadStore';
 import { useTTSDownloadStore } from '@/store/ttsDownloadStore';
+import { slotSignal } from '@/services/nimi/slots';
 import type { DownloadChapter } from './downloadChapters';
 import { SpeechSynthesisFatalError } from './providers/types';
 import type { TTSController } from './TTSController';
@@ -66,6 +67,10 @@ export class TTSDownloadManager {
     this.#controllers.delete(bookHash);
   }
 
+  cancelPendingSpeech(): void {
+    for (const id of Object.keys(useTTSDownloadStore.getState().items)) this.cancelItem(id);
+  }
+
   queueChapter(bookHash: string, chapter: DownloadChapter, priority: number = 10): void {
     this.#ensureLoaded();
     if (!this.#enqueueChapter(bookHash, chapter, priority)) return;
@@ -89,6 +94,10 @@ export class TTSDownloadManager {
   // the book starts over with the new one. Cancelling the old run withdraws
   // what it still had pending (its jobs are cancelled).
   restartBook(bookHash: string): void {
+    if (process.env['NEXT_PUBLIC_NIMI_CARRIER']) {
+      void this.removeBook(bookHash);
+      return;
+    }
     this.#ensureLoaded();
     this.#voiceGenerations.set(bookHash, (this.#voiceGenerations.get(bookHash) ?? 0) + 1);
     const store = useTTSDownloadStore.getState();
@@ -386,6 +395,19 @@ export class TTSDownloadManager {
   #ensureLoaded(): void {
     if (this.#loaded) return;
     this.#loaded = true;
+    if (process.env['NEXT_PUBLIC_NIMI_CARRIER']) {
+      // A chapter authorizes synthesis only during this speech selection.
+      // Unfinished work cannot be resumed by a later session or model.
+      slotSignal('speech').addEventListener(
+        'abort',
+        () => {
+          this.cancelPendingSpeech();
+          this.#loaded = false;
+        },
+        { once: true },
+      );
+      return;
+    }
     try {
       if (typeof localStorage === 'undefined') return;
       const stored = localStorage.getItem(QUEUE_KEY);
@@ -398,6 +420,7 @@ export class TTSDownloadManager {
   }
 
   private persist(): void {
+    if (process.env['NEXT_PUBLIC_NIMI_CARRIER']) return;
     try {
       if (typeof localStorage === 'undefined') return;
       const data: PersistedQueueData = {

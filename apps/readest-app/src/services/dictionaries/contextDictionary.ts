@@ -11,6 +11,8 @@ import { md5Fingerprint } from '@/utils/md5';
 import { renderPrompt } from '@/services/translators/custom/prompts';
 import { onDeviceInputChars, prepareOnDevice } from '@/services/translators/custom/onDevice';
 import { generateChatText, loadSDK, stripReasoning } from '@/services/translators/custom/nimi';
+import { getReadingModel } from '@/services/ai/providers';
+import { slotSignal } from '@/services/nimi/slots';
 
 const REQUEST_TIMEOUT_MS = 60_000;
 const MAX_CACHE_ENTRIES = 100;
@@ -153,6 +155,7 @@ const readContextEntry = (parsed: unknown): ContextEntry => {
 export class IncompleteEntryError extends Error {}
 
 const cache = new Map<string, ContextEntry>();
+const releaseEntries = () => cache.clear();
 
 export const __clearContextCacheForTests = () => cache.clear();
 
@@ -187,11 +190,17 @@ export const lookupInContext = async (
     bookTitle: input.bookTitle ?? '',
     bookAuthor: input.bookAuthor ?? '',
   });
+  const readingModel = translator.type === 'nimi' ? await getReadingModel(signal) : undefined;
+  if (readingModel) {
+    signal = readingModel.abortSignal;
+    slotSignal('main').addEventListener('abort', releaseEntries, { once: true });
+  }
+  signal.throwIfAborted();
   const key = md5Fingerprint(
     JSON.stringify([
       translator.id,
       translator.updatedAt,
-      translator.model,
+      readingModel ? readingModel.cacheKey : translator.model,
       system,
       prompt,
       maxOutputTokens,
@@ -200,7 +209,6 @@ export const lookupInContext = async (
   const cached = cache.get(key);
   if (cached) return cached;
 
-  signal.throwIfAborted();
   // Our own controller rather than the caller's signal: the popup aborts every
   // lookup when it closes, and tauriFetch leaves an unhandled rejection when a
   // finished request's signal fires (see openaiCompatible.ts).
@@ -216,6 +224,7 @@ export const lookupInContext = async (
   try {
     const { parsePartialJson } = await loadSDK();
     const text = await generateChatText(translator, {
+      readingModel,
       system,
       prompt,
       maxOutputTokens,

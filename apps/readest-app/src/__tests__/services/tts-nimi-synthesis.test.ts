@@ -35,7 +35,7 @@ function selectRevision(revision: string) {
 beforeEach(() => {
   vi.resetAllMocks();
   h.scope = new AbortController();
-  selectRevision('selection-a');
+  selectRevision('1');
   h.list.mockResolvedValue({
     kind: 'preset-voices',
     options: [{ voiceId: 'reader-voice', name: 'Voice', supportedLangs: ['zh'] }],
@@ -105,8 +105,39 @@ it('reuses cached speech only for the same selected route, voice and timing mode
   words = true;
   await cached.synthesize(req, signal);
   await cached.synthesize({ ...req, voice: 'second-voice' }, signal);
-  selectRevision('selection-b');
+  selectRevision('2');
   await cached.getAllVoices();
   await cached.synthesize(req, signal);
   expect(h.job).toHaveBeenCalledTimes(4);
+});
+
+it('validates cached narration on a revision-only change without a voice lookup', async () => {
+  const cached = new CachingProvider(new NimiSpeechProvider(), {
+    get: async () => null,
+    put: async () => {},
+  });
+  const signal = new AbortController().signal;
+  await cached.getAllVoices();
+  await cached.synthesize(req, signal);
+  selectRevision('2');
+  await expect(cached.synthesize(req, signal)).rejects.toThrow('Speech settings changed');
+  expect(h.job).toHaveBeenCalledTimes(1);
+  await cached.getAllVoices();
+  await cached.synthesize(req, signal);
+  expect(h.job).toHaveBeenCalledTimes(2);
+});
+
+it('rejects a persistent cache hit that arrives after revocation', async () => {
+  const cached = new CachingProvider(new NimiSpeechProvider(), {
+    get: async () => {
+      h.scope.abort();
+      return { audio: new ArrayBuffer(4), boundaries: [] };
+    },
+    put: async () => {},
+  });
+  await cached.getAllVoices();
+  await expect(cached.synthesize(req, new AbortController().signal)).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(h.job).not.toHaveBeenCalled();
 });

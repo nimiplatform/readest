@@ -119,6 +119,17 @@ export const useTTSDownloads = (
     if (isOpen) void refresh();
   }, [isOpen, refresh]);
 
+  useEffect(() => {
+    if (!controller || !process.env['NEXT_PUBLIC_NIMI_CARRIER']) return;
+    const changed = () => {
+      refreshGeneration.current++;
+      setStatuses(new Map());
+      if (isOpen) void refresh();
+    };
+    controller.addEventListener('tts-download-scope-change', changed);
+    return () => controller.removeEventListener('tts-download-scope-change', changed);
+  }, [controller, isOpen, refresh]);
+
   // Refresh when the queue set changes (a chapter completed or failed);
   // progress-only updates must not re-read the database.
   const itemSnapshot = items.map((item) => `${item.id}:${item.status}`).join('|');

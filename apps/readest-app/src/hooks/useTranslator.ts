@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
+import { getReadingModel } from '@/services/ai/providers';
 import { useAuth } from '@/context/AuthContext';
 import {
   ErrorCodes,
@@ -71,15 +72,20 @@ export function useTranslator({
       const useCache = options?.useCache ?? false;
       const context = { promptId, bookTitle, bookAuthor };
       const activeTranslator = translators.find((t) => t.name === selectedProvider);
-      const cacheProvider =
-        activeTranslator?.getCacheKey?.(sourceLanguage, targetLanguage, context) ??
-        selectedProvider;
       const textsToTranslate = enablePreprocessing ? preprocess(input) : input;
 
       if (textsToTranslate.length === 0 || textsToTranslate.every((t) => !t?.trim())) {
         return textsToTranslate;
       }
 
+      if (!activeTranslator) throw new Error('No translation service is selected.');
+      const readingModel = await getReadingModel();
+      const { abortSignal } = readingModel;
+      abortSignal.throwIfAborted();
+      const prompt =
+        activeTranslator.getCacheKey?.(sourceLanguage, targetLanguage, context) ?? selectedProvider;
+      const cacheProvider = `${prompt}#${readingModel.cacheKey}`;
+      const results = [...textsToTranslate];
       const textsNeedingTranslation: string[] = [];
       const indicesNeedingTranslation: number[] = [];
 
@@ -92,41 +98,37 @@ export function useTranslator({
             sourceLanguage,
             targetLanguage,
             cacheProvider,
+            abortSignal,
           );
-          if (cachedTranslation) return;
+          abortSignal.throwIfAborted();
+          if (cachedTranslation) {
+            results[index] = cachedTranslation;
+            return;
+          }
 
           textsNeedingTranslation.push(text);
           indicesNeedingTranslation.push(index);
         }),
       );
 
+      abortSignal.throwIfAborted();
       if (textsNeedingTranslation.length === 0) {
-        const results = await Promise.all(
-          textsToTranslate.map((text) =>
-            getFromCache(text, sourceLanguage, targetLanguage, cacheProvider).then(
-              (cached) => cached || text,
-            ),
-          ),
-        );
-
         return enablePolishing ? polish(results, targetLanguage) : results;
       }
-
       setLoading(true);
 
       try {
-        if (!activeTranslator) {
-          throw new Error(`No translator found for provider: ${selectedProvider}`);
-        }
         const translatedTexts = await activeTranslator.translate(
           textsNeedingTranslation,
           sourceLanguage,
           targetLanguage,
           token,
           useCache,
-          undefined,
+          abortSignal,
           context,
+          readingModel,
         );
+        abortSignal.throwIfAborted();
 
         await Promise.all(
           textsNeedingTranslation.map(async (text, index) => {
@@ -136,35 +138,16 @@ export function useTranslator({
               sourceLanguage,
               targetLanguage,
               cacheProvider,
+              abortSignal,
             );
           }),
         );
 
-        const results = [...textsToTranslate];
         indicesNeedingTranslation.forEach((originalIndex, translationIndex) => {
           results[originalIndex] = translatedTexts[translationIndex] || '';
         });
 
-        await Promise.all(
-          results.map(async (_, index) => {
-            if (!indicesNeedingTranslation.includes(index)) {
-              const originalText = textsToTranslate[index];
-              if (!originalText?.trim()) return;
-
-              const cachedTranslation = await getFromCache(
-                originalText,
-                sourceLanguage,
-                targetLanguage,
-                cacheProvider,
-              );
-
-              if (cachedTranslation) {
-                results[index] = cachedTranslation;
-              }
-            }
-          }),
-        );
-
+        abortSignal.throwIfAborted();
         setLoading(false);
         return enablePolishing ? polish(results, targetLanguage) : results;
       } catch (err) {
@@ -176,7 +159,6 @@ export function useTranslator({
             ),
             type: 'error',
           });
-          setSelectedProvider('azure');
         }
         if (
           err instanceof Error &&
@@ -185,7 +167,7 @@ export function useTranslator({
         ) {
           eventDispatcher.dispatch('toast', {
             timeout: 5000,
-            message: _('Check the API key for {{name}}', { name: activeTranslator?.label }),
+            message: _('Reconnect to Nimi to translate this passage.'),
             type: 'error',
           });
         }
