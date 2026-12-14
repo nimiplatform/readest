@@ -1,1 +1,12 @@
+# Match Biome on Windows checkouts.
+*.ts text=auto eol=lf
+*.tsx text=auto eol=lf
+*.cts text=auto eol=lf
+*.js text=auto eol=lf
+*.jsx text=auto eol=lf
+*.json text=auto eol=lf
+*.css text=auto eol=lf
 LICENSE -text
+NIMI_APP.md text eol=lf
+NIMI_APP.*.md text eol=lf
+RELEASE_NOTES.md text eol=lf

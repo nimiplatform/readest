@@ -26,6 +26,8 @@ const prebundled = [
 process.env.TZ = 'Asia/Tokyo';
 
 export default defineConfig({
+  // CI receives its environment from the runner, never a developer's local files.
+  envDir: process.env.CI === 'true' ? false : undefined,
   plugins: [tsconfigPaths(), react()],
   resolve: {
     alias: {
