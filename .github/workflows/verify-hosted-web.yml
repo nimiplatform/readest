@@ -1,6 +1,7 @@
 name: Verify hosted Web candidate
 
 on:
+  workflow_dispatch:
   push:
     branches: [nimi]
 
@@ -23,6 +24,7 @@ jobs:
           check-latest: true
           package-manager-cache: false
       - run: corepack enable && pnpm install --frozen-lockfile
+      - run: pnpm exec nimi-app check --production
       - name: Check the archive before tagging
         run: |
           set -euo pipefail
