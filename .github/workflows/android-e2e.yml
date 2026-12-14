@@ -2,13 +2,11 @@ name: Android E2E (CDP)
 
 # On-device end-to-end tests: boots an x86_64 Android emulator (KVM), installs
 # a debug APK, and runs the CDP-driven selection lane (pnpm test:android).
-# Not PR-blocking: runs nightly, on demand, or when a PR is labeled
+# Not PR-blocking: runs on demand or when a PR is labeled
 # `e2e-android`.
 
 on:
   workflow_dispatch:
-  schedule:
-    - cron: '30 19 * * *'
   pull_request:
     types: [labeled, synchronize]
 
