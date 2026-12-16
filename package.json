@@ -66,7 +66,7 @@
     "@nimiplatform/sdk": "^0.26.0-rc.1",
     "@nimiplatform/kit": "^0.26.0-rc.1"
   },
-  "version": "0.12.26",
+  "version": "0.12.27",
   "type": "module",
   "main": "dist-electron/main.js",
   "license": "AGPL-3.0-or-later",
