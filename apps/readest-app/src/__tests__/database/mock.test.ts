@@ -56,28 +56,26 @@ vi.mock('@readest/turso-database-wasm/webpack', () => {
   const rows = new Map<string, DatabaseRow[]>();
 
   const mockDb = {
-    prepare: vi.fn((sql: string) => ({
-      run: vi.fn((...params: unknown[]) => {
-        const table = sql.match(/INTO\s+(\w+)/i)?.[1] ?? '_default';
-        if (/^INSERT/i.test(sql.trim())) {
-          const existing = rows.get(table) ?? [];
-          const id = existing.length + 1;
-          existing.push({ id, value: params[0] ?? null });
-          rows.set(table, existing);
-          return { changes: 1, lastInsertRowid: id };
-        }
-        if (/^DELETE/i.test(sql.trim())) {
-          const existing = rows.get(table) ?? [];
-          rows.set(table, []);
-          return { changes: existing.length, lastInsertRowid: 0 };
-        }
-        return { changes: 0, lastInsertRowid: 0 };
-      }),
-      all: vi.fn(() => {
-        const table = sql.match(/FROM\s+(\w+)/i)?.[1] ?? '_default';
-        return rows.get(table) ?? [];
-      }),
-    })),
+    run: vi.fn((sql: string, ...params: unknown[]) => {
+      const table = sql.match(/INTO\s+(\w+)/i)?.[1] ?? '_default';
+      if (/^INSERT/i.test(sql.trim())) {
+        const existing = rows.get(table) ?? [];
+        const id = existing.length + 1;
+        existing.push({ id, value: params[0] ?? null });
+        rows.set(table, existing);
+        return { changes: 1, lastInsertRowid: id };
+      }
+      if (/^DELETE/i.test(sql.trim())) {
+        const existing = rows.get(table) ?? [];
+        rows.set(table, []);
+        return { changes: existing.length, lastInsertRowid: 0 };
+      }
+      return { changes: 0, lastInsertRowid: 0 };
+    }),
+    all: vi.fn((sql: string) => {
+      const table = sql.match(/FROM\s+(\w+)/i)?.[1] ?? '_default';
+      return rows.get(table) ?? [];
+    }),
     exec: vi.fn(),
     close: vi.fn(() => {
       rows.clear();
@@ -180,7 +178,7 @@ describe('WebDatabaseService', () => {
     expect(result.lastInsertId).toBeGreaterThan(0);
   });
 
-  it('select() returns row objects from prepare().all()', async () => {
+  it('select() returns matching rows', async () => {
     await db.execute('INSERT INTO items (value) VALUES (?)', ['alpha']);
     await db.execute('INSERT INTO items (value) VALUES (?)', ['beta']);
 
