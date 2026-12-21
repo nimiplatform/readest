@@ -68,7 +68,12 @@ export function captureBookEmbedding(signal?: AbortSignal) {
             inputs: texts.slice(i, i + 16).map((text) => text.trim()),
             purpose,
           },
-          { signal: callSignal, selection: { slotId: EMBED_SLOT_ID } },
+          {
+            signal: callSignal,
+            selection: { slotId: EMBED_SLOT_ID },
+            // A book batch can include loading the local model before the first embedding.
+            ...(purpose === 'retrieval-document' && { timeoutMs: 60_000 }),
+          },
         );
         callSignal.throwIfAborted();
         if (output.type !== 'text-embed')

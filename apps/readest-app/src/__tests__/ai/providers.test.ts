@@ -30,9 +30,9 @@ describe('Book embeddings', () => {
       inputs: input.slice(0, 16),
       purpose: 'retrieval-document',
     });
-    expect(h.execute.mock.calls[0]![1]).toEqual(
-      expect.objectContaining({ selection: { slotId: 'embed' } }),
-    );
+    for (const [, options] of h.execute.mock.calls) {
+      expect(options).toMatchObject({ selection: { slotId: 'embed' }, timeoutMs: 60_000 });
+    }
   });
   it('discards a response when its originating session disconnects', async () => {
     h.execute.mockImplementation(async () => {
@@ -40,5 +40,6 @@ describe('Book embeddings', () => {
       return { output: { type: 'text-embed', vectors: [[1]], spaceId: 'a' } };
     });
     await expect(captureBookEmbedding().embed(['你好'], 'retrieval-query')).rejects.toThrow();
+    expect(h.execute.mock.calls[0]![1].timeoutMs).toBeUndefined();
   });
 });
