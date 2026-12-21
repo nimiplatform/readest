@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { WebDatabaseService } from '@/services/database/webDatabaseService';
+import { createOpfsPackFs } from '@/services/tts/providers/opfsPackFs';
+import { SqliteTTSCacheStore } from '@/services/tts/providers/sqliteCacheStore';
 import { DatabaseService } from '@/types/database';
 import { baseTests } from './suites/base-tests';
 import { ftsTests } from './suites/fts-tests';
@@ -40,6 +42,33 @@ describe('WebDatabaseService (browser WASM, in-memory SQLite)', () => {
 });
 
 describe('WebDatabaseService (browser WASM, persistent SQLite)', () => {
+  test('closes and reopens a speech cache after a miss without audio', async () => {
+    const name = `tts-${crypto.randomUUID()}`;
+    const root = await navigator.storage.getDirectory();
+    const packFs = await createOpfsPackFs(name);
+    try {
+      expect(packFs).toBeDefined();
+      for (let pass = 0; pass < 2; pass++) {
+        const db = await WebDatabaseService.open(`${name}.db`);
+        try {
+          const store = new SqliteTTSCacheStore(db, { budgetBytes: 1024, packFs });
+          const writing = store.registerSectionMarks(0, ['first']);
+          const durations = store.getSectionDurations(0, 'test-voice');
+          expect(await store.get('unavailable')).toBeNull();
+          expect(await store.compact()).toBe(0);
+          await store.flush();
+          await Promise.all([writing, durations]);
+        } finally {
+          await db.close();
+        }
+      }
+    } finally {
+      for (const file of [`${name}.db`, `${name}.db-wal`, name]) {
+        await root.removeEntry(file, { recursive: true }).catch(() => undefined);
+      }
+    }
+  });
+
   test('supports two open databases with sequential writes', async () => {
     const suffix = crypto.randomUUID().slice(0, 8);
     const names = [

@@ -180,6 +180,7 @@ export class SqliteTTSCacheStore implements TTSCacheStore {
   #packFs: TTSPackFs | null;
   #ready: Promise<void> | null = null;
   #compaction: Promise<number> = Promise.resolve(0);
+  #writingManifests = new Set<Promise<void>>();
   #pendingTouches = new Map<string, number>();
   #pendingPackTouches = new Map<number, number>();
 
@@ -360,10 +361,20 @@ export class SqliteTTSCacheStore implements TTSCacheStore {
     );
   }
 
+  async registerSectionMarks(section: number, marks: string[], scope?: string): Promise<void> {
+    const write = this.#registerSectionMarks(section, marks, scope);
+    this.#writingManifests.add(write);
+    try {
+      await write;
+    } finally {
+      this.#writingManifests.delete(write);
+    }
+  }
+
   // Ordered mark names for a section, from the timeline enumeration. An
   // identical re-registration keeps the recorded keys; a changed list (voice
   // or text changes reshape marks rarely; section edits do) resets them.
-  async registerSectionMarks(section: number, marks: string[], scope?: string): Promise<void> {
+  async #registerSectionMarks(section: number, marks: string[], scope?: string): Promise<void> {
     await this.#ensureSchema();
     const fingerprint = (scope ? scope + ':' : '') + md5(JSON.stringify(marks));
     const existing = await this.#db.select<DatabaseRow & { fingerprint: string }>(
@@ -620,6 +631,13 @@ export class SqliteTTSCacheStore implements TTSCacheStore {
   }
 
   async #compact(): Promise<number> {
+    // A fast stop can arrive while the timeline is still writing marks. Wait
+    // before checking completeness, but let later chapters register during packing.
+    while (this.#writingManifests.size) {
+      const writes = await Promise.allSettled(this.#writingManifests);
+      const failed = writes.find((write) => write.status === 'rejected');
+      if (failed) throw failed.reason;
+    }
     if (!this.#packFs) return 0;
     await this.#ensureSchema();
     const completable = await this.#db.select<
