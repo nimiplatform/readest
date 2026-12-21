@@ -327,6 +327,8 @@ still require the upstream native host.
 
 Use the Node and pnpm versions declared in `package.json`. Install with `pnpm install --frozen-lockfile`. The Nimi dependencies come from npm. Readest also uses upstream libraries pinned to Git commits, so the install needs access to the referenced repositories.
 
-For a local reading session, enable Developer Mode in Nimi Home and run `pnpm dev`. The Web entry is `pnpm dev:web`. Readest Cloud and analytics need their own public service configuration. They are optional for a local library.
+For a local reading session, enable Developer Mode in Nimi Home. Run `pnpm dev` for desktop or `pnpm dev:web` for a browser on the same machine. Readest Cloud and analytics need their own public service configuration. They are optional for a local library.
+
+For official Realm development, set `NIMI_WEB_TLS_KEY` and `NIMI_WEB_TLS_CERT` to the paths of a private key and browser-trusted certificate for `readest.localhost` in the root `.env.local` or your environment. Run `pnpm dev:web -- --realm official` and open `https://readest.localhost:4486`. Sign-in requires an admitted Web source and first-time confirmation in Nimi Home.
 
 Check the declaration with `pnpm exec nimi-app check --production`. Run `pnpm run test:app` to prepare the reading engines and exercise the app. Use `pnpm run build:web:release` for the hosted bundle.

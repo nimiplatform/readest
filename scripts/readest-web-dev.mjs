@@ -1,29 +1,56 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { parseAppManifestV2, projectShellBootstrapFromManifest } from '@nimiplatform/app-tools/vite';
+import { loadEnv } from 'vite';
+import {
+  createDevShellAssetMiddleware,
+  parseAppManifestV2,
+  projectShellBootstrapFromManifest,
+} from '@nimiplatform/app-tools/vite';
 import {
   DEV_SHELL_JS_PATH,
-  DEV_SHELL_PRELOAD_PATH,
-  serializeSafeJsonForScript,
+  createCoordinationMiddleware,
   createNimiLocalWebDevServer,
-  resolveAppShellBrowserDir,
+  readWebDevelopment,
+  serializeSafeJsonForScript,
+  webOriginGuard,
 } from '@nimiplatform/app-tools/web';
 import { prepareReaderAssets, root } from './readest-renderer.mjs';
 
 const product = path.join(root, 'apps/readest-app');
-const dev = await createNimiLocalWebDevServer({ root, publicDir: path.join(product, 'public') });
+const publicDir = path.join(product, 'public');
 const manifest = parseAppManifestV2(readFileSync(path.join(root, 'nimi.app.yaml'), 'utf8'));
-const shellDir = resolveAppShellBrowserDir(root);
+
+function createRealmWebDevServer() {
+  const { site, realm, config } = readWebDevelopment(manifest);
+  const { NIMI_WEB_TLS_KEY: key, NIMI_WEB_TLS_CERT: cert } = loadEnv('development', root, 'NIMI_WEB_');
+  if (!key || !cert) {
+    throw new Error(
+      `Set NIMI_WEB_TLS_KEY and NIMI_WEB_TLS_CERT for ${site.origin} in the project root .env.local or environment.`,
+    );
+  }
+  const tlsFiles = [path.resolve(root, key), path.resolve(root, cert)];
+  const guard = webOriginGuard(site);
+  const serveShell = createDevShellAssetMiddleware(root);
+  const coordinate = createCoordinationMiddleware(site, realm, config, root, publicDir, tlsFiles);
+  return {
+    host: '127.0.0.1',
+    port: Number(site.port || 443),
+    config: { ...config, credentialMode: 'same-origin-cookie' },
+    tls: { key: readFileSync(tlsFiles[0]), cert: readFileSync(tlsFiles[1]) },
+    middleware(req, res, next) {
+      guard(req, res, () => serveShell(req, res, () => coordinate(req, res, next)));
+    },
+  };
+}
+
+const dev = process.env.NIMI_WEB_LOCAL_DEV === '1' || !process.env.NIMI_DEV_REALM
+  ? await createNimiLocalWebDevServer({ root, publicDir })
+  : createRealmWebDevServer();
 const bootstrap = projectShellBootstrapFromManifest(manifest, {
-  clientId: dev.config.clientId,
-  officialWebBaseUrl: dev.config.officialWebBaseUrl,
-  realmEnvironmentId: dev.config.realmEnvironmentId,
-  realmBaseUrl: dev.config.realmBaseUrl,
-  redirectUri: dev.config.redirectUri,
-  credentialMode: dev.config.credentialMode,
-  localDev: true,
+  ...dev.config,
   carrier: 'hosted-web',
   shellVersion: 'dev',
 });
@@ -40,42 +67,9 @@ const app = next({ dev: true, webpack: true, dir: product, hostname: dev.host, p
 await app.prepare();
 const handle = app.getRequestHandler();
 
-function serveDevShellAsset(req, res) {
-  const pathname = (req.url || '/').split('?')[0];
-  if (!pathname.startsWith('/__nimi/') && pathname !== '/__nimi') return false;
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
-    res.writeHead(405, { Allow: 'GET, HEAD', 'Cache-Control': 'no-store' });
-    res.end();
-    return true;
-  }
-  const targetFile =
-    pathname === DEV_SHELL_JS_PATH
-      ? 'shell.js'
-      : pathname === DEV_SHELL_PRELOAD_PATH
-        ? 'shell-preload.js'
-        : null;
-  const fullPath = targetFile && shellDir ? path.join(shellDir, targetFile) : null;
-  if (!fullPath || !existsSync(fullPath)) {
-    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end('Not found.');
-    return true;
-  }
-  const bytes = readFileSync(fullPath);
-  res.writeHead(200, {
-    'Content-Type': 'text/javascript; charset=utf-8',
-    'Content-Length': String(bytes.byteLength),
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
-    'Cross-Origin-Resource-Policy': 'same-origin',
-    'X-Nimi-Shell-Version': 'dev',
-  });
-  if (req.method === 'HEAD') res.end();
-  else res.end(bytes);
-  return true;
+function handleRequest(req, res) {
+  dev.middleware(req, res, () => handle(req, res));
 }
 
-const server = http.createServer((req, res) => {
-  if (serveDevShellAsset(req, res)) return;
-  dev.middleware(req, res, () => handle(req, res));
-});
+const server = dev.tls ? https.createServer(dev.tls, handleRequest) : http.createServer(handleRequest);
 server.listen(dev.port, dev.host);
