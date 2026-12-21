@@ -1,5 +1,7 @@
 import { useState, useCallback, useEffect, useMemo } from 'react';
+import { getNimiShell } from '@nimiplatform/app-shell';
 import { getReadingModel } from '@/services/ai/providers';
+import { requireReadestNimiRuntime } from '@/services/nimi/session';
 import { useAuth } from '@/context/AuthContext';
 import {
   ErrorCodes,
@@ -79,6 +81,17 @@ export function useTranslator({
       }
 
       if (!activeTranslator) throw new Error('No translation service is selected.');
+      const nimiShell = getNimiShell();
+      if (nimiShell && !nimiShell.scope) {
+        const runtimeResult = await requireReadestNimiRuntime({
+          feature: _('Translation'),
+          action: 'ai',
+          slotId: 'main',
+        });
+        if (!runtimeResult.ok) {
+          throw new Error(runtimeResult.reason || 'Connect Readest to Nimi Home to use AI.');
+        }
+      }
       const readingModel = await getReadingModel();
       const { abortSignal } = readingModel;
       abortSignal.throwIfAborted();

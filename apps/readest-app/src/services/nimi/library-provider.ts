@@ -26,7 +26,7 @@ function operation(name: string, displayName: string, input: object, output: obj
     effect: 'read',
     supportsCancel: false,
     retryPolicy: 'none',
-  };
+  } as const;
 }
 
 // An in-place file can still exist after the user removes it from the library.

@@ -89,9 +89,11 @@ export async function indexBook(
     const allChunks: TextChunk[] = [];
 
     for (let i = 0; i < sections.length; i++) {
+      session.signal.throwIfAborted();
       const section = sections[i]!;
       try {
         const doc = await section.createDocument();
+        session.signal.throwIfAborted();
         const text = extractTextFromDocument(doc);
         if (!text) continue;
         const sectionChunks = chunkSection(
@@ -104,6 +106,7 @@ export async function indexBook(
         aiLogger.chunker.section(i, text.length, sectionChunks.length);
         allChunks.push(...sectionChunks);
       } catch (e) {
+        if (session.signal.aborted) throw e;
         aiLogger.chunker.error(i, (e as Error).message);
       }
     }
@@ -130,14 +133,17 @@ export async function indexBook(
       throw e;
     }
 
+    session.signal.throwIfAborted();
     onProgress?.({ current: 0, total: 2, phase: 'indexing' });
     aiLogger.store.saveChunks(bookHash, allChunks.length);
     await aiStore.saveChunks(allChunks);
 
+    session.signal.throwIfAborted();
     onProgress?.({ current: 1, total: 2, phase: 'indexing' });
     aiLogger.store.saveBM25(bookHash);
     await aiStore.saveBM25Index(bookHash, allChunks);
 
+    session.signal.throwIfAborted();
     const meta: BookIndexMeta = {
       bookHash,
       bookTitle: title,
@@ -149,6 +155,7 @@ export async function indexBook(
     };
     aiLogger.store.saveMeta(meta);
     await aiStore.saveMeta(meta);
+    session.signal.throwIfAborted();
 
     onProgress?.({ current: 2, total: 2, phase: 'indexing' });
     aiLogger.rag.indexComplete(bookHash, allChunks.length, Date.now() - startTime);
@@ -173,6 +180,7 @@ export async function hybridSearch(
   // Old or stale vectors still have a usable full-text index.
   const queryEmbedding = meta?.embeddingModel === session.spaceId ? queryVector! : null;
   const results = await aiStore.hybridSearch(bookHash, queryEmbedding, query, topK, maxPage);
+  session.signal.throwIfAborted();
   aiLogger.search.hybridResults(results.length, [...new Set(results.map((r) => r.searchMethod))]);
   return results;
 }

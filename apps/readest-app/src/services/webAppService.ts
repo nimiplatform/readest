@@ -56,6 +56,33 @@ async function openIndexedDB(): Promise<IDBDatabase> {
   });
 }
 
+export async function clearWebLibraryFiles(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const db = await openIndexedDB();
+  return new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction('files', 'readwrite');
+    const store = transaction.objectStore('files');
+    const prefix = `${LOCAL_BOOKS_SUBDIR}/`;
+    store.delete(LOCAL_BOOKS_SUBDIR);
+    const request = store.openCursor(IDBKeyRange.bound(prefix, `${prefix}\uffff`, false, true));
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (cursor) {
+        cursor.delete();
+        cursor.continue();
+      }
+    };
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    transaction.onerror = () => {
+      db.close();
+      reject(transaction.error);
+    };
+  });
+}
+
 const indexedDBFileSystem: FileSystem = {
   resolvePath,
   async getPrefix(base: BaseDir) {

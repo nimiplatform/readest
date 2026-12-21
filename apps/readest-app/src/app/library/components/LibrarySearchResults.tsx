@@ -16,6 +16,7 @@ import type {
 } from '@/types/book';
 import type { AppService } from '@/types/system';
 import { addLibrarySearchHistory, getLibrarySearchHistoryRevision } from '../utils/searchHistory';
+import { getCompletedSearchSnapshot, setCompletedSearchSnapshot } from '../utils/searchSnapshot';
 
 interface LibrarySearchResultsProps {
   appService: AppService;
@@ -57,7 +58,6 @@ interface CompletedSearchSnapshot {
   truncated: boolean;
   expandedBooks: string[];
 }
-let completedSearchSnapshot: CompletedSearchSnapshot | null = null;
 
 const Emphasis = ({ children }: { children: React.ReactNode }) => (
   <strong className='search-term-highlight'>{children}</strong>
@@ -196,7 +196,7 @@ const LibrarySearchResults = ({
   useEffect(() => {
     activeSearchKeyRef.current = searchKey;
     controllerRef.current?.abort();
-    const snapshot = completedSearchSnapshot;
+    const snapshot = getCompletedSearchSnapshot<CompletedSearchSnapshot>();
     if (snapshot && snapshot.searchKey === searchKey) {
       groupsRef.current = snapshot.groups;
       issuesRef.current = snapshot.issues;
@@ -297,14 +297,14 @@ const LibrarySearchResults = ({
           setActiveBook('');
           setPhase('completed');
           setTruncated(Boolean(event.truncated));
-          completedSearchSnapshot = {
+          setCompletedSearchSnapshot<CompletedSearchSnapshot>({
             searchKey,
             groups: groupsRef.current,
             issues: issuesRef.current,
             skipped: skippedRef.current,
             truncated: Boolean(event.truncated),
             expandedBooks: [],
-          };
+          });
           if (event.matchCount > 0 && historyRevision === getLibrarySearchHistoryRevision(query)) {
             addLibrarySearchHistory(query);
           }
@@ -343,8 +343,9 @@ const LibrarySearchResults = ({
     setExpandedBooks((current) => {
       const next = new Set(current);
       if (!next.delete(bookHash)) next.add(bookHash);
-      if (completedSearchSnapshot?.searchKey === activeSearchKeyRef.current) {
-        completedSearchSnapshot.expandedBooks = [...next];
+      const snapshot = getCompletedSearchSnapshot<CompletedSearchSnapshot>();
+      if (snapshot?.searchKey === activeSearchKeyRef.current) {
+        snapshot.expandedBooks = [...next];
       }
       return next;
     });

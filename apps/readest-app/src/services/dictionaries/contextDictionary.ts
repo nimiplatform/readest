@@ -11,7 +11,9 @@ import { md5Fingerprint } from '@/utils/md5';
 import { renderPrompt } from '@/services/translators/custom/prompts';
 import { onDeviceInputChars, prepareOnDevice } from '@/services/translators/custom/onDevice';
 import { generateChatText, loadSDK, stripReasoning } from '@/services/translators/custom/nimi';
+import { getNimiShell } from '@nimiplatform/app-shell';
 import { getReadingModel } from '@/services/ai/providers';
+import { requireReadestNimiRuntime } from '@/services/nimi/session';
 import { slotSignal } from '@/services/nimi/slots';
 
 const REQUEST_TIMEOUT_MS = 60_000;
@@ -157,6 +159,7 @@ export class IncompleteEntryError extends Error {}
 const cache = new Map<string, ContextEntry>();
 const releaseEntries = () => cache.clear();
 
+export const releaseContextDictionaryMemory = releaseEntries;
 export const __clearContextCacheForTests = () => cache.clear();
 
 export const lookupInContext = async (
@@ -190,6 +193,19 @@ export const lookupInContext = async (
     bookTitle: input.bookTitle ?? '',
     bookAuthor: input.bookAuthor ?? '',
   });
+  if (translator.type === 'nimi') {
+    const nimiShell = getNimiShell();
+    if (nimiShell && !nimiShell.scope) {
+      const runtimeResult = await requireReadestNimiRuntime({
+        feature: 'Context Dictionary',
+        action: 'ai',
+        slotId: 'main',
+      });
+      if (!runtimeResult.ok) {
+        throw new Error(runtimeResult.reason || 'Connect Readest to Nimi Home to use AI.');
+      }
+    }
+  }
   const readingModel = translator.type === 'nimi' ? await getReadingModel(signal) : undefined;
   if (readingModel) {
     signal = readingModel.abortSignal;

@@ -7,7 +7,7 @@ carriers:
   - native
   - web
 surface_tone: auto
-access_mode: auth-required
+access_mode: guest-preview
 routing_mode: static-pages
 locales:
   en:

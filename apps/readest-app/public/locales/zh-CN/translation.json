@@ -2136,6 +2136,7 @@
   "Share this library…": "共享这个书库…",
   "Share this PC library": "共享这台电脑的书库",
   "Import a copy of a book from Readest on your PC.": "从电脑上的 Readest 导入一本书的副本。",
+  "Imported copies stay in this browser and do not live-sync with your PC library.": "导入的副本保存在此浏览器中，不会与电脑书库实时同步。",
   "While sharing, apps permitted in Nimi Home can list local book titles and import complete books from this library. Sharing stops when you disconnect, change accounts, or close Readest.": "共享期间，在 Nimi Home 获准的应用可以查看本地书名并导入整本书。断开连接、切换账号或关闭 Readest 后，共享即停止。",
   "Sharing this library": "正在共享这个书库",
   "Start sharing": "开始共享",

@@ -42,7 +42,7 @@ export default function PcLibraryDialog({
     void scope.client.integration
       .listCatalog()
       .then((all) => {
-        if (!active) return;
+        if (!active || scope.signal.aborted) return;
         const rows = all.filter(
           (row) =>
             row.integrationId === LIBRARY_INTEGRATION &&
@@ -55,10 +55,10 @@ export default function PcLibraryDialog({
         if (rows.length === 1) choose(rows[0]!.targetRef);
       })
       .catch((e) => {
-        if (active) setError(String(e));
+        if (active && !scope.signal.aborted) setError(String(e));
       })
       .finally(() => {
-        if (active) setBusy(false);
+        if (active && !scope.signal.aborted) setBusy(false);
       });
     return () => {
       active = false;
@@ -72,13 +72,13 @@ export default function PcLibraryDialog({
     setError('');
     void getPcBooks(scope, selected)
       .then((rows) => {
-        if (active) setBooks(rows);
+        if (active && !scope.signal.aborted) setBooks(rows);
       })
       .catch((e) => {
-        if (active) setError(String(e));
+        if (active && !scope.signal.aborted) setError(String(e));
       })
       .finally(() => {
-        if (active) setBusy(false);
+        if (active && !scope.signal.aborted) setBusy(false);
       });
     return () => {
       active = false;
@@ -95,9 +95,9 @@ export default function PcLibraryDialog({
       const file = await readPcBook({ ...scope, signal }, selected, book);
       signal.throwIfAborted();
       await onImport(file);
-      onClose();
+      if (!signal.aborted) onClose();
     } catch (error) {
-      if (!current.signal.aborted) {
+      if (!current.signal.aborted && !scope.signal.aborted) {
         setError(String(error));
         setBusy(false);
       }
@@ -107,6 +107,9 @@ export default function PcLibraryDialog({
     <Dialog isOpen onClose={onClose} title={_('From PC library')}>
       <div className='flex flex-col gap-3 pb-4'>
         <p>{_('Import a copy of a book from Readest on your PC.')}</p>
+        <p className='text-base-content/70 text-xs'>
+          {_('Imported copies stay in this browser and do not live-sync with your PC library.')}
+        </p>
         {!!targets.length && (
           <select
             className='select eink-bordered'

@@ -33,6 +33,32 @@ class AIStore {
   private metaCache = new Map<string, BookIndexMeta>();
   private conversationCache = new Map<string, AIConversation[]>();
 
+  clearMemoryCaches(): void {
+    this.chunkCache.clear();
+    this.indexCache.clear();
+    this.metaCache.clear();
+    this.conversationCache.clear();
+  }
+
+  async clearAll(): Promise<void> {
+    this.clearMemoryCaches();
+    if (typeof indexedDB === 'undefined') return;
+    const db = await this.openDB();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(
+        [CHUNKS_STORE, META_STORE, BM25_STORE, CONVERSATIONS_STORE, MESSAGES_STORE],
+        'readwrite',
+      );
+      tx.objectStore(CHUNKS_STORE).clear();
+      tx.objectStore(META_STORE).clear();
+      tx.objectStore(BM25_STORE).clear();
+      tx.objectStore(CONVERSATIONS_STORE).clear();
+      tx.objectStore(MESSAGES_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
   async recoverFromError(): Promise<void> {
     if (this.db) {
       try {
@@ -42,10 +68,7 @@ class AIStore {
       }
       this.db = null;
     }
-    this.chunkCache.clear();
-    this.indexCache.clear();
-    this.metaCache.clear();
-    this.conversationCache.clear();
+    this.clearMemoryCaches();
     await this.openDB();
   }
 

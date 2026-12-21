@@ -11,6 +11,7 @@ import {
   type ReedyMetricsWriter,
 } from '@/services/reedy/instrumentation';
 import { getReadestNimiScope } from '@/services/nimi/session';
+import { slotSignal } from '@/services/nimi/slots';
 import { createReedyEmbeddingModel } from '@/services/reedy/models/registry';
 import type { AISettings, EmbeddingProgress } from '../types';
 import type { BackendIndexOptions, RetrievalBackend } from './retrievalBackend';
@@ -74,7 +75,11 @@ export class ReedyBackend implements RetrievalBackend {
     options?: BackendIndexOptions,
   ): Promise<void> {
     const scope = getReadestNimiScope();
-    const signal = options?.signal ? AbortSignal.any([options.signal, scope.signal]) : scope.signal;
+    const signal = AbortSignal.any([
+      scope.signal,
+      slotSignal('embed'),
+      ...(options?.signal ? [options.signal] : []),
+    ]);
     const { indexer, reedy } = await this.storage();
     signal.throwIfAborted();
     this.metrics.log('book_indexing_started', { bookHash });
@@ -82,6 +87,7 @@ export class ReedyBackend implements RetrievalBackend {
       await indexer.indexBook(bookDoc, bookHash, createReedyEmbeddingModel(), {
         onProgress: options?.onProgress
           ? (event): void => {
+              if (signal.aborted) return;
               const phaseMap: Record<typeof event.phase, EmbeddingProgress['phase']> = {
                 chunking: 'chunking',
                 embedding: 'embedding',
@@ -95,7 +101,9 @@ export class ReedyBackend implements RetrievalBackend {
           : undefined,
         signal,
       });
+      signal.throwIfAborted();
       const meta = await reedy.getBookMeta(bookHash);
+      signal.throwIfAborted();
       this.metrics.log('book_indexed', {
         bookHash,
         payload: { chunk_count: meta?.chunkCount ?? 0 },
@@ -125,8 +133,13 @@ export class ReedyBackend implements RetrievalBackend {
     // to the sourceStore — the Sources dropdown reads from the same store.
     const lazyRetriever: BookRetriever = {
       search: async (searchArgs) => {
+        const scope = getReadestNimiScope();
+        const signal = AbortSignal.any([scope.signal, slotSignal('embed')]);
+        signal.throwIfAborted();
         const { retriever } = await this.storage();
+        signal.throwIfAborted();
         const res = await retriever.search(searchArgs);
+        signal.throwIfAborted();
         if (res.passages.length > 0) {
           sourceStore.append(turnId, res.passages);
         }

@@ -10,6 +10,7 @@ import {
 } from '@assistant-ui/react';
 
 import { useReadestWebView } from '@/services/nimi/web-view';
+import { requireReadestNimiRuntime } from '@/services/nimi/session';
 import { useTranslation } from '@/hooks/useTranslation';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useBookDataStore } from '@/store/bookDataStore';
@@ -330,6 +331,13 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
   const [indexed, setIndexed] = useState(false);
   const [indexIssue, setIndexIssue] = useState<string>();
   const [currentTurnId, setCurrentTurnId] = useState<string | null>(null);
+  const indexAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      indexAbortRef.current?.abort();
+    };
+  }, []);
 
   const bookHash = bookKey.split('-')[0] || '';
   const bookTitle = bookData?.book?.title || 'Unknown';
@@ -380,20 +388,42 @@ const LegacyAIAssistant = ({ bookKey }: AIAssistantProps) => {
 
   const handleIndex = useCallback(async () => {
     if (!bookData?.bookDoc || !aiSettings || !backend) return;
+    if (process.env['NEXT_PUBLIC_NIMI_CARRIER']) {
+      const gate = await requireReadestNimiRuntime({
+        feature: _('Index This Book'),
+        action: 'ai',
+        slotId: 'embed',
+      });
+      if (!gate.ok) return;
+    }
+    indexAbortRef.current?.abort();
+    const controller = new AbortController();
+    indexAbortRef.current = controller;
     setIsIndexing(true);
     setIndexIssue(undefined);
     try {
-      await backend.indexBook(bookData.bookDoc, bookHash, { onProgress: setIndexProgress });
+      await backend.indexBook(bookData.bookDoc, bookHash, {
+        onProgress: (progress) => {
+          if (!controller.signal.aborted) setIndexProgress(progress);
+        },
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
       const ready = await backend.isIndexed(bookHash);
+      if (controller.signal.aborted) return;
       setIndexed(ready);
       if (!ready) setIndexIssue(_('No indexable text was found in this book.'));
     } catch (e) {
+      if (controller.signal.aborted || (e instanceof Error && e.name === 'AbortError')) return;
       const message = e instanceof Error ? e.message : String(e);
       setIndexIssue(message);
       aiLogger.rag.indexError(bookHash, message);
     } finally {
-      setIsIndexing(false);
-      setIndexProgress(null);
+      if (indexAbortRef.current === controller) {
+        indexAbortRef.current = null;
+        setIsIndexing(false);
+        setIndexProgress(null);
+      }
     }
   }, [bookData?.bookDoc, bookHash, aiSettings, backend, _]);
 

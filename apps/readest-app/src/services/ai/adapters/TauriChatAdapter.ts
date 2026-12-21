@@ -1,6 +1,7 @@
 import { streamText, isStepCount } from 'ai';
 import type { ChatModelAdapter, ChatModelRunResult } from '@assistant-ui/react';
 import { getReadingModel } from '../providers';
+import { requireReadestNimiRuntime } from '@/services/nimi/session';
 import { aiLogger } from '../logger';
 import { buildSystemPrompt } from '../prompts';
 import type { AISettings, ScoredChunk } from '../types';
@@ -71,6 +72,14 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
       try {
         let text = '';
 
+        if (process.env['NEXT_PUBLIC_NIMI_CARRIER']) {
+          const gate = await requireReadestNimiRuntime({
+            feature: 'Reading Assistant',
+            action: 'ai',
+            slotId: 'main',
+          });
+          if (!gate.ok) return;
+        }
         const request = await getReadingModel(abortSignal);
         let system: string;
         let lookupTool;
@@ -87,15 +96,20 @@ export function createTauriAdapter(getOptions: () => TauriAdapterOptions): ChatM
           // first stream tick; no tool calls.
           let chunks: ScoredChunk[] = [];
           if (await backend.isIndexed(bookHash)) {
+            request.abortSignal.throwIfAborted();
             try {
               chunks =
                 (await backend.searchForSystemPrompt?.(query, bookHash, {
                   topK: settings.maxContextChunks || 5,
                   spoilerBoundPosition: settings.spoilerProtection ? currentPage : undefined,
                 })) ?? [];
+              request.abortSignal.throwIfAborted();
               aiLogger.chat.context(chunks.length, chunks.map((c) => c.text).join('').length);
               sourceStore.replace(turnId, chunksToRetrieved(chunks));
             } catch (e) {
+              if (request.abortSignal.aborted || (e instanceof Error && e.name === 'AbortError')) {
+                throw e;
+              }
               aiLogger.chat.error(`RAG failed: ${(e as Error).message}`);
             }
           }

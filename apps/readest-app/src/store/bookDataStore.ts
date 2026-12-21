@@ -48,6 +48,13 @@ const scheduleLibrarySave = (appService: {
     });
   }, LIBRARY_SAVE_THROTTLE_MS);
 };
+export const cancelPendingLibrarySave = () => {
+  if (librarySaveTimeoutId != null) {
+    clearTimeout(librarySaveTimeoutId);
+    librarySaveTimeoutId = null;
+  }
+  librarySaveAppService = null;
+};
 export const flushPendingLibrarySave = async () => {
   if (librarySaveTimeoutId == null || !librarySaveAppService) return;
   clearTimeout(librarySaveTimeoutId);

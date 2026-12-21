@@ -17,27 +17,41 @@ export const useDemoBooks = () => {
 
   useEffect(() => {
     if (isLoading.current) return;
+    const demoBooksFetchedFlag = localStorage.getItem('demoBooksFetched');
+    if (!isWebAppPlatform() || demoBooksFetchedFlag) return;
     isLoading.current = true;
+    let cancelled = false;
 
     const userLang = getUserLang() as keyof typeof libraries;
     const fetchDemoBooks = async () => {
       try {
         const appService = await envConfig.getAppService();
+        if (cancelled) return;
         const demoBooks = libraries[userLang] || (libraries.en as DemoBooks);
-        const books = await Promise.all(
-          demoBooks.library.map((url) => appService.importBook(url, [], { saveBook: false })),
+        const imported = await Promise.all(
+          demoBooks.library.map((url) =>
+            appService.importBook(url, [], { saveBook: false }).catch(() => null),
+          ),
         );
-        setBooks(books.filter((book) => book !== null) as Book[]);
+        if (cancelled) return;
+        const loaded = imported.filter((book): book is Book => book !== null);
+        if (loaded.length > 0) {
+          localStorage.setItem('demoBooksFetched', 'true');
+          setBooks(loaded);
+        }
       } catch (error) {
         console.error('Failed to import demo books:', error);
+      } finally {
+        if (cancelled) {
+          isLoading.current = false;
+        }
       }
     };
 
-    const demoBooksFetchedFlag = localStorage.getItem('demoBooksFetched');
-    if (isWebAppPlatform() && !demoBooksFetchedFlag) {
-      fetchDemoBooks();
-      localStorage.setItem('demoBooksFetched', 'true');
-    }
+    void fetchDemoBooks();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

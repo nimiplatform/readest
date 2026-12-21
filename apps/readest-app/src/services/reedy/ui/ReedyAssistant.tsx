@@ -9,7 +9,8 @@ import { BookIndexer } from '../retrieval/BookIndexer';
 import { BookRetriever } from '../retrieval/BookRetriever';
 import type { ReedyDb } from '../db/ReedyDb';
 import { openReedyStorage } from '../db/openReedyStorage';
-import { getReadestNimiScope } from '@/services/nimi/session';
+import { getReadestNimiScope, requireReadestNimiRuntime } from '@/services/nimi/session';
+import { slotSignal } from '@/services/nimi/slots';
 import { createReedyEmbeddingModel, createReedyModels } from '../models/registry';
 import { ToolRegistry } from '../tools/ToolRegistry';
 import {
@@ -289,13 +290,37 @@ export function ReedyAssistant({
     resetStore();
   }, [bookHash, resetStore]);
 
+  const indexAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      indexAbortRef.current?.abort();
+    };
+  }, []);
+
   const handleIndex = useCallback(async () => {
     if (!reedy) return;
+    if (process.env['NEXT_PUBLIC_NIMI_CARRIER']) {
+      const gate = await requireReadestNimiRuntime({
+        feature: 'Book Indexing',
+        action: 'ai',
+        slotId: 'embed',
+      });
+      if (!gate.ok) return;
+    }
+    indexAbortRef.current?.abort();
+    const controller = new AbortController();
+    indexAbortRef.current = controller;
     setIndexingPhase('indexing');
     try {
+      const signal = AbortSignal.any([
+        getReadestNimiScope().signal,
+        slotSignal('embed'),
+        controller.signal,
+      ]);
       await reedy.indexer.indexBook(bookDoc, bookHash, createReedyEmbeddingModel(), {
-        signal: getReadestNimiScope().signal,
+        signal,
         onProgress: (e) => {
+          if (signal.aborted) return;
           if (e.phase === 'embedding' && e.total > 0) {
             setIndexProgress({
               pct: Math.round((e.current / e.total) * 100),
@@ -305,7 +330,9 @@ export function ReedyAssistant({
           }
         },
       });
+      if (signal.aborted) return;
       const meta = await reedy.db.getBookMeta(bookHash);
+      if (signal.aborted) return;
       setIndexingPhase(
         meta?.indexingStatus === 'empty_index'
           ? 'empty'
@@ -314,22 +341,36 @@ export function ReedyAssistant({
             : 'failed',
       );
     } catch (err) {
+      if (controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
       console.error('[Reedy] index failed', err);
       setIndexingPhase('failed');
     } finally {
-      setIndexProgress(null);
+      if (indexAbortRef.current === controller) {
+        indexAbortRef.current = null;
+        setIndexProgress(null);
+      }
     }
   }, [reedy, bookDoc, bookHash]);
 
   const handleSend = useCallback(
     (text: string) => {
       if (!runtime) return;
-      void send({
-        sessionId: bookHash,
-        bookHash,
-        userMessage: text,
-        toolAllowlist: activeSkill?.toolAllowlist ?? null,
-      });
+      void (async () => {
+        if (process.env['NEXT_PUBLIC_NIMI_CARRIER']) {
+          const gate = await requireReadestNimiRuntime({
+            feature: 'Reading Assistant',
+            action: 'ai',
+            slotId: 'main',
+          });
+          if (!gate.ok) return;
+        }
+        await send({
+          sessionId: bookHash,
+          bookHash,
+          userMessage: text,
+          toolAllowlist: activeSkill?.toolAllowlist ?? null,
+        });
+      })();
     },
     [runtime, send, bookHash, activeSkill],
   );

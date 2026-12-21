@@ -133,6 +133,7 @@ import ImportFromFolderDialog, {
 } from './components/ImportFromFolderDialog';
 import dynamic from 'next/dynamic';
 import PcLibraryDialog from './components/PcLibraryDialog';
+import { requireReadestNimiRuntime } from '@/services/nimi/session';
 import WebSourcesDialog from './components/WebSourcesDialog';
 import ImportNovelDialog from './components/ImportNovelDialog';
 import ImportPastedTextDialog from './components/ImportPastedTextDialog';
@@ -291,12 +292,20 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const [showAddFeed, setShowAddFeed] = useState(false);
   const [showPcLibrary, setShowPcLibrary] = useState(false);
   useEffect(() => {
-    const open = () => setShowPcLibrary(true);
+    const open = () => {
+      if (process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web') {
+        void requireReadestNimiRuntime({ feature: _('From PC library') }).then((gate) => {
+          if (gate.ok) setShowPcLibrary(true);
+        });
+        return;
+      }
+      setShowPcLibrary(true);
+    };
     eventDispatcher.on('readest-pc-library', open);
     return () => {
       eventDispatcher.off('readest-pc-library', open);
     };
-  }, []);
+  }, [_]);
   const [showWebSources, setShowWebSources] = useState(false);
   const [showImportNovel, setShowImportNovel] = useState(false);
   const [showImportPastedText, setShowImportPastedText] = useState(false);
