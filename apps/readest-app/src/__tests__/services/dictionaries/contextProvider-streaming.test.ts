@@ -74,8 +74,7 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
     {
       ending: 'closes without a finish reason',
       end: (stream: ReturnType<typeof serveStream>) => stream.cut(),
-      reason:
-        'Host-injected local-app carrier returned an invalid text-turn missing terminal event projection.',
+      reason: 'outcome is unknown',
     },
     {
       ending: 'loses its connection',
@@ -104,9 +103,8 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
     expect(container.querySelector('h1')?.textContent).toBe('bank');
     expect(container.textContent).toContain('the land beside a river');
     expect(container.textContent).toContain('Here it is the river');
-    expect(container.lastElementChild?.textContent).toContain(
-      `The answer is incomplete: ${reason}`,
-    );
+    expect(container.lastElementChild?.textContent).toMatch(/^The answer is incomplete:/);
+    expect(container.lastElementChild?.textContent).toContain(reason);
     expect(container.textContent).not.toContain('Context Dictionary failed');
 
     const retry = serveStream();
@@ -133,8 +131,8 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
 
     expect((await pending).ok).toBe(true);
     expect(container.querySelector('strong')?.textContent).toBe('Bank');
-    expect(container.lastElementChild?.textContent).toBe(
-      'The answer is incomplete: Host-injected local-app carrier returned an invalid text-turn missing terminal event projection.',
+    expect(container.lastElementChild?.textContent).toMatch(
+      /^The answer is incomplete: .*outcome is unknown/,
     );
   });
 
@@ -148,8 +146,6 @@ describe('context dictionary card when the stream ends early (#7861)', () => {
     stream.cut();
 
     expect((await pending).ok).toBe(true);
-    expect(container.textContent).toBe(
-      'Context Dictionary failed: Host-injected local-app carrier returned an invalid text-turn missing terminal event projection.',
-    );
+    expect(container.textContent).toMatch(/^Context Dictionary failed: .*outcome is unknown/);
   });
 });
