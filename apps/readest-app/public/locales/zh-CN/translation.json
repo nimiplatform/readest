@@ -1758,6 +1758,7 @@
   "Reading aloud continues in the background": "语音朗读在后台继续",
   "Stopped reading aloud": "已停止语音朗读",
   "Read aloud stopped": "语音朗读已停止",
+  "This voice does not support word highlighting. In TTS settings, set Granularity to Sentence and try again.": "当前语音设置不支持逐词高亮。请在“语音朗读”中将“粒度”改为“句子”后再试。",
   "Cloud provider switched": "云服务提供方已切换",
   "Managed by {{provider}} while it is your cloud sync provider": "当 {{provider}} 是您的云同步提供方时由其管理",
   "Not signed in": "未登录",

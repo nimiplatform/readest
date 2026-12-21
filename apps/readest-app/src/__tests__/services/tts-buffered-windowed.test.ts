@@ -101,6 +101,34 @@ describe('BufferedTTSClient with a windowed provider', () => {
   };
 
   describe('fatal errors', () => {
+    test('stops preloading on unsupported word timing before requesting another mark', async () => {
+      const synthesize = vi.fn(async () => {
+        throw new types.SpeechSynthesisFatalError(types.NIMI_WORD_HIGHLIGHT_UNSUPPORTED);
+      });
+      const client = await start(makeProvider({ synthesize }));
+      const { events, done } = speak(client, new AbortController().signal, true);
+      await done;
+      expect(events).toEqual([{ code: 'error', message: types.NIMI_WORD_HIGHLIGHT_UNSUPPORTED }]);
+      expect(synthesize).toHaveBeenCalledOnce();
+    });
+
+    test('stops background preloads when the next sentence cannot provide word timing', async () => {
+      parsedMarks.push(
+        { name: '2', text: 'Third.', language: 'en' },
+        { name: '3', text: 'Fourth.', language: 'en' },
+      );
+      const synthesize = vi.fn(async (req: SpeechSynthesisRequest) => {
+        if (req.text === 'Third.') {
+          throw new types.SpeechSynthesisFatalError(types.NIMI_WORD_HIGHLIGHT_UNSUPPORTED);
+        }
+        return audio();
+      });
+      const client = await start(makeProvider({ synthesize }));
+      await speak(client, new AbortController().signal, true).done;
+      await flush();
+      expect(synthesize).toHaveBeenCalledTimes(3);
+    });
+
     test('end the session at once: no retry, no skip, no further marks', async () => {
       const synthesize = vi.fn(async () => {
         throw new types.SpeechSynthesisFatalError('DAILY_QUOTA_EXCEEDED');

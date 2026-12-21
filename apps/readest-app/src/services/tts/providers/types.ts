@@ -53,6 +53,7 @@ export class SpeechSynthesisFatalError extends Error {
 
 // The fatal error's message when the daily synthesis quota is used up.
 export const DAILY_QUOTA_EXCEEDED = 'DAILY_QUOTA_EXCEEDED';
+export const NIMI_WORD_HIGHLIGHT_UNSUPPORTED = 'NIMI_WORD_HIGHLIGHT_UNSUPPORTED';
 
 // Who a prefetch serves: live listening or a chapter download. Windowed
 // providers admit and size the two differently.

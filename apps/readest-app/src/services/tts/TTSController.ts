@@ -22,6 +22,7 @@ import { expandRangeOverRuby } from '@/utils/ruby';
 import { WebSpeechClient } from './WebSpeechClient';
 import { NativeTTSClient } from './NativeTTSClient';
 import { NimiSpeechProvider } from './providers/nimi';
+import { NIMI_WORD_HIGHLIGHT_UNSUPPORTED } from './providers/types';
 import { slotSignal } from '@/services/nimi/slots';
 import { BufferedTTSClient } from './BufferedTTSClient';
 import { createBookTTSCacheStore } from './providers/bookCacheStore';
@@ -375,12 +376,13 @@ export class TTSController extends EventTarget {
     return this.view?.tts ?? this.#tts;
   }
 
-  #terminate(reason: 'ended' | 'error') {
+  #terminate(reason: 'ended' | 'error', wordHighlightUnsupported = false) {
     if (this.#terminated) return;
     this.#terminated = true;
     stopAudioKeepAlive();
     queueMicrotask(() => {
-      this.dispatchEvent(new CustomEvent('tts-session-ended', { detail: { reason } }));
+      const detail = wordHighlightUnsupported ? { reason, wordHighlightUnsupported } : { reason };
+      this.dispatchEvent(new CustomEvent('tts-session-ended', { detail }));
     });
   }
 
@@ -1720,12 +1722,16 @@ export class TTSController extends EventTarget {
   async preloadSSML(ssml: string | undefined, signal: AbortSignal) {
     if (!ssml) return;
     const iter = await this.ttsClient.speak(ssml, signal, true);
-    for await (const _ of iter);
+    for await (const event of iter) {
+      if (event.code === 'error') return event;
+    }
+    return;
   }
 
   async preloadNextSSML(count: number = 4) {
     const tts = this.#getTts();
     if (!tts) return;
+    const { signal } = this.#preloadAbort;
     // A windowed engine takes preloads as hints it batches on a GPU worker that
     // is slower than an online voice: keep about three minutes of upcoming
     // paragraphs requested, however short they are, so the buffer never drains.
@@ -1788,6 +1794,7 @@ export class TTSController extends EventTarget {
       // Offered again on every preload: the client takes it only once this
       // section's last audio file is playing (#7193).
       const narration = await this.#nextOpening.narration;
+      if (signal.aborted) return;
       if (narration) await this.#queueNarration(narration);
       for (const ssml of await this.#nextOpening.ssmls) {
         if (!budgetLeft()) break;
@@ -1804,9 +1811,8 @@ export class TTSController extends EventTarget {
     }
     // In reading order, one after another: a windowed provider queues preloads
     // as they arrive, so the paragraph read next must reach it first.
-    const { signal } = this.#preloadAbort;
     for (const ssml of ssmls) {
-      await this.preloadSSML(ssml, signal);
+      if (signal.aborted || (await this.preloadSSML(ssml, signal))) break;
     }
   }
 
@@ -1948,6 +1954,7 @@ export class TTSController extends EventTarget {
         // A step mode speaks one sentence per utterance, so the engine stops
         // exactly where the sentence does.
         const stepped = !oneTime && this.#stepsBySentence();
+        let preloadError;
         if (!oneTime) {
           if (!plainText || marks.length === 0) {
             resolve();
@@ -1955,16 +1962,17 @@ export class TTSController extends EventTarget {
           } else {
             this.dispatchSpeakMark(marks[0]);
           }
-          await this.preloadSSML(ssml, signal);
+          preloadError = await this.preloadSSML(ssml, signal);
         }
         if (signal.aborted) return;
-        // Only the native client surfaces an offline engine failure as a
-        // terminal 'error' code (Edge/Web throw, which the catch below handles).
         const canSkipOnError = this.ttsClient === this.ttsNativeClient;
-        const iter = await this.ttsClient.speak(
-          stepped ? truncateSSMLAfterMark(ssml, marks[0]!.name) : ssml,
-          signal,
-        );
+        // Deliver a failed preload to the same handler without submitting the text again.
+        const iter = preloadError
+          ? [preloadError]
+          : await this.ttsClient.speak(
+              stepped ? truncateSSMLAfterMark(ssml, marks[0]!.name) : ssml,
+              signal,
+            );
         let lastCode;
         // A step mode switched on mid-paragraph still has to stop where the
         // sentence now sounding ends: on its 'end' (engines that speak mark by
@@ -1982,7 +1990,7 @@ export class TTSController extends EventTarget {
         // waits on the network; the next paragraphs should not).
         const preloadTimer = setTimeout(preloadNext, PRELOAD_NEXT_AFTER_MS);
         signal.addEventListener('abort', () => clearTimeout(preloadTimer), { once: true });
-        for await (const { code, mark } of iter) {
+        for await (const { code, mark, message } of iter) {
           // Anything the iterator yields means the client is done waiting:
           // 'boundary' is the first audible chunk, 'end'/'error' resolve the
           // wait the other way.
@@ -1990,6 +1998,11 @@ export class TTSController extends EventTarget {
           if (signal.aborted) {
             resolve();
             return;
+          }
+          if (code === 'error' && message === NIMI_WORD_HIGHLIGHT_UNSUPPORTED) {
+            resolve();
+            this.#terminate('error', true);
+            return await this.stop();
           }
           lastCode = code;
           if (oneTime || this.state !== 'playing') continue;

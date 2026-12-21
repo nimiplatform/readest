@@ -19,6 +19,7 @@ import {
 } from './ttsDuration';
 import { CachingProvider } from './providers/cache';
 import {
+  NIMI_WORD_HIGHLIGHT_UNSUPPORTED,
   SpeechProvider,
   SpeechSynthesisFatalError,
   SpeechSynthesisPermanentError,
@@ -412,6 +413,13 @@ export class BufferedTTSClient implements TTSClient {
           this.#prepareAhead(req, audio.data);
         }
       } catch (err) {
+        if (
+          err instanceof SpeechSynthesisFatalError &&
+          err.message === NIMI_WORD_HIGHLIGHT_UNSUPPORTED
+        ) {
+          yield { code: 'error', message: err.message } as TTSMessageEvent;
+          return;
+        }
         console.warn('Error preloading mark', i, err);
       }
     }
@@ -430,6 +438,7 @@ export class BufferedTTSClient implements TTSClient {
             );
             if (audio) this.#recordDurations(voiceId, mark.text, audio.boundaries);
           } catch (err) {
+            if (err instanceof SpeechSynthesisFatalError) return;
             console.warn('Error preloading mark (bg)', i, err);
           }
         }

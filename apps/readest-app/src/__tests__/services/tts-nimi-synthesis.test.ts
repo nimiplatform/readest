@@ -72,6 +72,22 @@ it('uses the selected voice and maps the returned audio and word times into read
   expect(result.boundaries).toEqual([{ text: '春天', offset: 100_000, duration: 550_000 }]);
 });
 
+it('identifies unsupported word timings without exposing the Runtime error', async () => {
+  h.job.mockResolvedValue({
+    ok: false,
+    error: { reasonCode: 'AI_MEDIA_OPTION_UNSUPPORTED' },
+    message: 'Runtime details',
+  });
+  const speech = new NimiSpeechProvider(() => true);
+  await expect(speech.synthesize(req, h.scope.signal)).rejects.toMatchObject({
+    name: 'SpeechSynthesisFatalError',
+    message: 'NIMI_WORD_HIGHLIGHT_UNSUPPORTED',
+  });
+  await expect(new NimiSpeechProvider().synthesize(req, h.scope.signal)).rejects.toThrow(
+    'Runtime details',
+  );
+});
+
 it('passes the default voice and sentence highlights to the configured Runtime route', async () => {
   const speech = new NimiSpeechProvider();
   await speech.getAllVoices();

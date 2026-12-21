@@ -3,6 +3,9 @@ import { TTSController } from '@/services/tts/TTSController';
 import { TTSClient, TTSMessageEvent } from '@/services/tts/TTSClient';
 import { TTSGranularity, TTSVoicesGroup } from '@/services/tts/types';
 import { TTSUtils } from '@/services/tts/TTSUtils';
+import { TTSSessionManager } from '@/services/tts/TTSSessionManager';
+import { ttsMediaBridge } from '@/services/tts/ttsMediaBridge';
+import { eventDispatcher } from '@/utils/event';
 import { FoliateView } from '@/types/view';
 import { AppService } from '@/types/system';
 
@@ -2665,6 +2668,44 @@ describe('TTSController', () => {
     expect(playbackSignals).toHaveLength(1);
   });
 
+  test.each([
+    'preload',
+    'paused',
+    'playback',
+    'selection',
+  ])('guides the reader once on a Nimi word timings failure during %s', async (phase) => {
+    await controller.init();
+    await controller.initViewTTS(0);
+    controller.ttsClient = controller.ttsNimiClient;
+    vi.spyOn(ttsMediaBridge, 'bind').mockResolvedValue(undefined);
+    vi.spyOn(ttsMediaBridge, 'unbind').mockImplementation(() => {});
+    const manager = new TTSSessionManager();
+    manager.claim('book-1', controller, {
+      bookKey: 'book-1',
+      title: 'Book',
+      author: '',
+      coverImageUrl: null,
+      metadataMode: 'sentence',
+    });
+    const dispatch = vi.spyOn(eventDispatcher, 'dispatch');
+    vi.mocked(controller.ttsClient.speak).mockImplementation(
+      async function* (_text, _signal, preload): AsyncGenerator<TTSMessageEvent> {
+        if (phase === 'paused') await controller.pause();
+        if (preload && phase === 'playback') yield { code: 'end' };
+        else yield { code: 'error', message: 'NIMI_WORD_HIGHLIGHT_UNSUPPORTED' };
+      },
+    );
+    await controller.speak('<speak>hello</speak>', phase === 'selection');
+    await vi.waitFor(() => expect(manager.getActiveSession()).toBeNull());
+    const toasts = dispatch.mock.calls.filter(([event]) => event === 'toast');
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]![1]).toMatchObject({
+      type: 'error',
+      message: expect.stringContaining('Granularity to Sentence'),
+    });
+    expect(controller.ttsClient.speak).toHaveBeenCalledTimes(phase === 'playback' ? 2 : 1);
+  });
+
   describe('preloadSSML', () => {
     test('does nothing when ssml is undefined', async () => {
       await controller.preloadSSML(undefined, new AbortController().signal);
@@ -2682,6 +2723,22 @@ describe('TTSController', () => {
   });
 
   describe('preloadNextSSML', () => {
+    test('a stop during preprocessing prevents submitting the next paragraph', async () => {
+      mockView.tts = {
+        next: () => '<speak>next</speak>',
+        prev: vi.fn(),
+        getLastRange: vi.fn(),
+      } as unknown as FoliateView['tts'];
+      const ready = Promise.withResolvers<string>();
+      controller.preprocessCallback = vi.fn(() => ready.promise);
+      const preload = controller.preloadNextSSML(1);
+      await vi.waitFor(() => expect(controller.preprocessCallback).toHaveBeenCalled());
+      await controller.stop();
+      ready.resolve('<speak>next</speak>');
+      await preload;
+      expect(controller.ttsClient.speak).not.toHaveBeenCalled();
+    });
+
     test('keeps inline readings in synthesized speech when the option is disabled', async () => {
       mockView.tts = {
         next: vi

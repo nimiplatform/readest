@@ -9,6 +9,7 @@
 // (multi-window desktop keeps its current per-window behavior).
 
 import env from '@/services/environment';
+import i18n from '@/i18n/i18n';
 import { TtsStatsRecorder, type TtsStatsSession } from '@/services/statistics/ttsStatsRecorder';
 import { stubTranslation as _ } from '@/utils/misc';
 import { useBookDataStore } from '@/store/bookDataStore';
@@ -366,7 +367,22 @@ export class TTSSessionManager extends EventTarget {
       eventDispatcher.dispatch('tts-playback-state', { bookKey: session.bookKey, state: mapped });
     };
     this.#onSessionEnded = (e: Event) => {
-      const { reason } = (e as CustomEvent<{ reason: 'ended' | 'error' }>).detail;
+      const { reason, wordHighlightUnsupported } = (
+        e as CustomEvent<{
+          reason: 'ended' | 'error';
+          wordHighlightUnsupported?: boolean;
+        }>
+      ).detail;
+      if (wordHighlightUnsupported && controller.isViewAttached) {
+        const hint = _(
+          'This voice does not support word highlighting. In TTS settings, set Granularity to Sentence and try again.',
+        );
+        eventDispatcher.dispatch('toast', {
+          message: i18n.t(hint, { defaultValue: hint }),
+          type: 'error',
+          timeout: 5000,
+        });
+      }
       void this.stopActive(reason);
     };
     this.#onHighlightMark = (e: Event) => {

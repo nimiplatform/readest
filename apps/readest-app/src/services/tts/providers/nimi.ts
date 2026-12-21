@@ -6,6 +6,7 @@ import { readerSelection, slotSignal } from '@/services/nimi/slots';
 import { MULTILINGUAL_LANG, type TTSVoice } from '../types';
 import { TTSUtils } from '../TTSUtils';
 import {
+  NIMI_WORD_HIGHLIGHT_UNSUPPORTED,
   SpeechSynthesisFatalError,
   type SpeechProvider,
   type SpeechSynthesisRequest,
@@ -106,6 +107,7 @@ export class NimiSpeechProvider implements SpeechProvider {
 
   async synthesize(request: SpeechSynthesisRequest, signal: AbortSignal) {
     const { scope, active, selection } = await this.capture(signal);
+    const wordHighlighting = this.wordHighlighting();
     const result = await runRuntimeSpeechSynthesize({
       runtime: {
         ai: createNimiLocalAppRuntimeScenarioJobClient(scope.client.ai, { selection }),
@@ -119,15 +121,13 @@ export class NimiSpeechProvider implements SpeechProvider {
         ? { voiceRef: { kind: 'preset_voice_id', presetVoiceId: request.voice } as const }
         : {}),
       ...(request.pitch !== 1 ? { pitch: request.pitch } : {}),
-      timingMode: this.wordHighlighting() ? 'word' : 'none',
+      timingMode: wordHighlighting ? 'word' : 'none',
       signal: active,
     });
     active.throwIfAborted();
     if (!result.ok) {
-      if (this.wordHighlighting() && result.error.reasonCode === 'AI_MEDIA_OPTION_UNSUPPORTED') {
-        throw new SpeechSynthesisFatalError(
-          `${result.message} Choose sentence highlighting to request speech without word timings.`,
-        );
+      if (wordHighlighting && result.error.reasonCode === 'AI_MEDIA_OPTION_UNSUPPORTED') {
+        throw new SpeechSynthesisFatalError(NIMI_WORD_HIGHLIGHT_UNSUPPORTED);
       }
       throw new SpeechSynthesisFatalError(result.message);
     }
