@@ -45,6 +45,13 @@ local_development:
     redirect_uri: https://readest.localhost:4486/
     client_id: io.github.nimiplatform.readest.web.dev
     command: pnpm run dev:web-renderer
+    local:
+      origin: https://127.0.0.1:4496
+      redirect_uri: https://127.0.0.1:4496/
+      client_id: io.github.nimiplatform.readest.web.dev
+      realm_environment_id: dev
+      realm_url: http://127.0.0.1:3002
+      official_web_url: http://localhost:3000
 storage_policy:
   kind: app-owned-os-storage
   os_storage_disclosure:
