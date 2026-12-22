@@ -29,6 +29,7 @@ import { isPWA } from './environment';
 import { BaseAppService } from './appService';
 import * as BookSvc from './bookService';
 import * as CloudSvc from './cloudService';
+import * as LibrarySvc from './libraryService';
 import { BookFileNotFoundError } from './errors';
 import { safeLoadJSON, safeSaveJSON } from './persistence';
 import {
@@ -56,8 +57,12 @@ export class PrivateStorageSessionAbortError extends Error {
   }
 }
 
+export function getWebPrivateAccountDir(accountId: string): string {
+  return `${NIMI_PRIVATE_SUBDIR}/${encodeURIComponent(accountId)}`;
+}
+
 export function getWebPrivateBooksSubdir(accountId: string): string {
-  return `${NIMI_PRIVATE_SUBDIR}/${encodeURIComponent(accountId)}/Books`;
+  return `${getWebPrivateAccountDir(accountId)}/Books`;
 }
 
 export function getActiveWebAccountId(): string | null {
@@ -235,12 +240,17 @@ const resolveBooksPath = (relativePath: string): string => {
   return `${LOCAL_BOOKS_SUBDIR}/${relativePath}`;
 };
 
-const resolvePath = (path: string, base: BaseDir): ResolvedPath => {
+const resolvePath = (path: string, base: BaseDir, bypassPrivateRouting = false): ResolvedPath => {
   switch (base) {
     case 'Data':
       return { baseDir: 0, basePrefix, fp: `${DATA_SUBDIR}/${path}`, base };
     case 'Books':
-      return { baseDir: 0, basePrefix, fp: resolveBooksPath(path), base };
+      return {
+        baseDir: 0,
+        basePrefix,
+        fp: bypassPrivateRouting ? `${LOCAL_BOOKS_SUBDIR}/${path}` : resolveBooksPath(path),
+        base,
+      };
     case 'Fonts':
       return { baseDir: 0, basePrefix, fp: `${LOCAL_FONTS_SUBDIR}/${path}`, base };
     case 'Images':
@@ -249,7 +259,7 @@ const resolvePath = (path: string, base: BaseDir): ResolvedPath => {
       return { baseDir: 0, basePrefix, fp: `${LOCAL_DICTIONARIES_SUBDIR}/${path}`, base };
     case 'None': {
       const booksPrefix = `${LOCAL_BOOKS_SUBDIR}/`;
-      if (path.startsWith(booksPrefix)) {
+      if (!bypassPrivateRouting && path.startsWith(booksPrefix)) {
         return {
           baseDir: 0,
           basePrefix,
@@ -302,23 +312,31 @@ const parsePrivateBookHashFromPath = (path: string): string | null => {
 
 /**
  * Clears ONLY account-owned private books stored under `Readest/NimiPrivate`
- * (and their per-book TTS caches). Guest/device books, highlights, notes, and
- * reading progress stored under `Readest/Books` are never wiped.
+ * (and their per-book TTS caches). When `onlyAccountId` is provided, only that
+ * account's isolated directory is removed; other accounts and guest/device
+ * books, highlights, notes, and reading progress under `Readest/Books` are
+ * never wiped.
  */
 export async function clearWebPrivateLibraryFiles(options?: {
+  onlyAccountId?: string;
   keepAccountId?: string;
 }): Promise<string[]> {
   if (typeof indexedDB === 'undefined') return [];
-  const keepAccountId = options?.keepAccountId;
-  const keepAccountDir = keepAccountId ? getWebPrivateBooksSubdir(keepAccountId) : null;
+  const onlyAccountId = options?.onlyAccountId?.trim() || null;
+  const keepAccountId = onlyAccountId ? null : options?.keepAccountId?.trim() || null;
+  const onlyAccountDir = onlyAccountId ? getWebPrivateAccountDir(onlyAccountId) : null;
+  const onlyPrefix = onlyAccountDir ? `${onlyAccountDir}/` : null;
+  const keepAccountDir = keepAccountId ? getWebPrivateAccountDir(keepAccountId) : null;
   const keepPrefix = keepAccountDir ? `${keepAccountDir}/` : null;
   const removedHashes = new Set<string>();
   const db = await openIndexedDB();
   return new Promise<string[]>((resolve, reject) => {
     const transaction = db.transaction('files', 'readwrite');
     const store = transaction.objectStore('files');
-    const prefix = `${NIMI_PRIVATE_SUBDIR}/`;
-    if (!keepPrefix) {
+    const scanPrefix = onlyPrefix ?? `${NIMI_PRIVATE_SUBDIR}/`;
+    if (onlyAccountDir) {
+      store.delete(onlyAccountDir);
+    } else if (!keepPrefix) {
       store.delete(NIMI_PRIVATE_SUBDIR);
     }
 
@@ -355,13 +373,18 @@ export async function clearWebPrivateLibraryFiles(options?: {
               item &&
               typeof item === 'object' &&
               'nimiAccountId' in item &&
-              typeof (item as { nimiAccountId?: unknown }).nimiAccountId === 'string' &&
-              (item as { nimiAccountId: string }).nimiAccountId !== keepAccountId
+              typeof (item as { nimiAccountId?: unknown }).nimiAccountId === 'string'
             ) {
-              changed = true;
-              const hash = (item as { hash?: unknown }).hash;
-              if (typeof hash === 'string' && hash) purgeTtsCacheForHash(hash);
-              continue;
+              const itemAccountId = (item as { nimiAccountId: string }).nimiAccountId;
+              const shouldStrip = onlyAccountId
+                ? itemAccountId === onlyAccountId
+                : itemAccountId !== keepAccountId;
+              if (shouldStrip) {
+                changed = true;
+                const hash = (item as { hash?: unknown }).hash;
+                if (typeof hash === 'string' && hash) purgeTtsCacheForHash(hash);
+                continue;
+              }
             }
             kept.push(item);
           }
@@ -374,7 +397,9 @@ export async function clearWebPrivateLibraryFiles(options?: {
       };
     };
 
-    const request = store.openCursor(IDBKeyRange.bound(prefix, `${prefix}\uffff`, false, true));
+    const request = store.openCursor(
+      IDBKeyRange.bound(scanPrefix, `${scanPrefix}\uffff`, false, true),
+    );
     request.onsuccess = () => {
       const cursor = request.result;
       if (cursor) {
@@ -396,7 +421,72 @@ export async function clearWebPrivateLibraryFiles(options?: {
 
     transaction.oncomplete = () => {
       db.close();
+      if (
+        (onlyAccountId && activeWebAccountId === onlyAccountId) ||
+        (!onlyAccountId && (!keepAccountId || activeWebAccountId !== keepAccountId))
+      ) {
+        activeWebPrivateBookHashes.clear();
+      }
       resolve(Array.from(removedHashes));
+    };
+    transaction.onerror = () => {
+      db.close();
+      reject(transaction.error);
+    };
+  });
+}
+
+/**
+ * Flushes pending throttled `library.json` progress updates for an account
+ * that is cleanly detaching (sign-out, account switch, unavailability, or
+ * revocation) so its isolated `Readest/NimiPrivate/<accountId>/Books/library.json`
+ * reflects its latest reading progress even after `activeWebAccountId` is cleared.
+ */
+export async function flushDetachedWebPrivateLibraryBooks(
+  accountId: string,
+  books: Book[],
+): Promise<void> {
+  if (typeof indexedDB === 'undefined' || !accountId.trim() || books.length === 0) return;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const incoming = books
+    .filter((book) => book.nimiAccountId === accountId)
+    .map(({ coverImageUrl, ...rest }) => ({
+      ...rest,
+      nimiAccountId: accountId,
+    }));
+  if (incoming.length === 0) return;
+
+  const libraryPath = `${getWebPrivateBooksSubdir(accountId)}/${getLibraryFilename()}`;
+  const backupPath = `${libraryPath}.bak`;
+  const db = await openIndexedDB();
+  return new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction('files', 'readwrite');
+    const store = transaction.objectStore('files');
+    const getReq = store.get(libraryPath);
+    getReq.onsuccess = () => {
+      const entry = getReq.result as { path: string; content: unknown } | undefined;
+      let existing: Book[] = [];
+      let rawExisting: string | null = null;
+      if (entry && typeof entry.content === 'string') {
+        rawExisting = entry.content;
+        try {
+          const parsed = JSON.parse(entry.content) as unknown;
+          if (Array.isArray(parsed)) existing = parsed as Book[];
+        } catch {
+          existing = [];
+        }
+      }
+      const merged = new Map<string, Book>();
+      for (const book of existing) merged.set(book.hash, book);
+      for (const book of incoming) merged.set(book.hash, book);
+      const serialized = JSON.stringify(Array.from(merged.values()));
+      store.put({ path: backupPath, content: rawExisting ?? serialized });
+      store.put({ path: libraryPath, content: serialized });
+    };
+    getReq.onerror = () => reject(getReq.error);
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
     };
     transaction.onerror = () => {
       db.close();
@@ -861,30 +951,13 @@ export class WebAppService extends BaseAppService {
     return createPrivateScopedFileSystem(this.fs, () => scope);
   }
 
-  private async removePrivateBookCopy(
-    accountId: string,
-    hash: string,
-    expectedEpoch: number,
-  ): Promise<void> {
-    if (activeWebAccountId !== accountId || activeWebAccountEpoch !== expectedEpoch) return;
-    const privatePrefix = getWebPrivateBooksSubdir(accountId);
-    const scopedFs = createPrivateScopedFileSystem(this.fs, () => ({
-      accountId,
-      epoch: expectedEpoch,
-    }));
-    const libraryPath = `${privatePrefix}/${getLibraryFilename()}`;
-    try {
-      await scopedFs.removeDir(`${privatePrefix}/${hash}`, 'None', true);
-      const existingPrivate = await safeLoadJSON<Book[]>(scopedFs, libraryPath, 'None', []);
-      const filtered = existingPrivate.filter((book) => book.hash !== hash);
-      if (filtered.length !== existingPrivate.length) {
-        await safeSaveJSON(scopedFs, libraryPath, 'None', filtered);
-      }
-    } catch (error) {
-      if (!(error instanceof PrivateStorageSessionAbortError)) {
-        console.warn('Failed to retire promoted private book copy:', hash, error);
-      }
+  private createDeviceOnlyFs(): FileSystem {
+    if (this.canReadExternalDir) {
+      return this.fs;
     }
+    const deviceFs = Object.create(this.fs) as FileSystem;
+    deviceFs.resolvePath = (path: string, base: BaseDir) => resolvePath(path, base, true);
+    return deviceFs;
   }
 
   override async importBook(
@@ -903,15 +976,9 @@ export class WebAppService extends BaseAppService {
       : null;
     const importFs = requestedAccountId
       ? createPrivateScopedFileSystem(this.fs, () => activePrivateScope)
-      : this.fs;
+      : this.createDeviceOnlyFs();
 
-    const rollback: {
-      newlyRegisteredPrivateHash: string | null;
-      unregisteredPrivate: { accountId: string; epoch: number; hash: string } | null;
-    } = {
-      newlyRegisteredPrivateHash: null,
-      unregisteredPrivate: null,
-    };
+    let newlyRegisteredPrivateHash: string | null = null;
 
     try {
       const imported = await BookSvc.importBook(importFs, file, books, {
@@ -942,19 +1009,14 @@ export class WebAppService extends BaseAppService {
             registerActiveWebPrivateBookHash(book.nimiAccountId, book.hash, startEpoch);
             activePrivateScope = { accountId: book.nimiAccountId, epoch: startEpoch };
             if (!wasRegistered) {
-              rollback.newlyRegisteredPrivateHash = book.hash;
+              newlyRegisteredPrivateHash = book.hash;
             }
           } else {
             activePrivateScope = null;
-            if (activeWebAccountId && isActiveWebPrivateBookHash(book.hash)) {
-              rollback.unregisteredPrivate = {
-                accountId: activeWebAccountId,
-                epoch: activeWebAccountEpoch,
-                hash: book.hash,
-              };
-              unregisterActiveWebPrivateBookHash(book.hash);
-            }
           }
+        },
+        onDeviceCopyPersisted: async (deviceBook) => {
+          await super.saveLibraryBooks([deviceBook]);
         },
       });
 
@@ -962,25 +1024,10 @@ export class WebAppService extends BaseAppService {
         assertPrivateAccountActive(imported.nimiAccountId, startEpoch);
       }
 
-      if (imported && rollback.unregisteredPrivate) {
-        await this.removePrivateBookCopy(
-          rollback.unregisteredPrivate.accountId,
-          rollback.unregisteredPrivate.hash,
-          rollback.unregisteredPrivate.epoch,
-        );
-      }
-
       return imported;
     } catch (error) {
-      if (rollback.newlyRegisteredPrivateHash) {
-        unregisterActiveWebPrivateBookHash(rollback.newlyRegisteredPrivateHash);
-      }
-      if (
-        rollback.unregisteredPrivate &&
-        activeWebAccountId === rollback.unregisteredPrivate.accountId &&
-        activeWebAccountEpoch === rollback.unregisteredPrivate.epoch
-      ) {
-        activeWebPrivateBookHashes.add(rollback.unregisteredPrivate.hash);
+      if (newlyRegisteredPrivateHash) {
+        unregisterActiveWebPrivateBookHash(newlyRegisteredPrivateHash);
       }
       throw error;
     }
@@ -990,10 +1037,17 @@ export class WebAppService extends BaseAppService {
     if (this.isUnauthorizedPrivateBook(book)) return;
     const scopedFs = this.createBookPrivateFs(book);
     if (!scopedFs) {
+      if (isActiveWebPrivateBookHash(book.hash)) {
+        await CloudSvc.deleteBook(this.createDeviceOnlyFs(), book, deleteAction);
+        return;
+      }
       return super.deleteBook(book, deleteAction);
     }
     try {
       await CloudSvc.deleteBook(scopedFs, book, deleteAction);
+      if (deleteAction !== 'cloud') {
+        unregisterActiveWebPrivateBookHash(book.hash);
+      }
     } catch (error) {
       if (error instanceof PrivateStorageSessionAbortError) return;
       throw error;
@@ -1017,6 +1071,16 @@ export class WebAppService extends BaseAppService {
     if (this.isUnauthorizedPrivateBook(book)) return '';
     const scopedFs = this.createBookPrivateFs(book);
     if (!scopedFs) {
+      if (isActiveWebPrivateBookHash(book.hash)) {
+        return BookSvc.generateCoverImageUrl(
+          {
+            fs: this.createDeviceOnlyFs(),
+            appPlatform: this.appPlatform,
+            localBooksDir: this.localBooksDir,
+          },
+          book,
+        );
+      }
       return super.generateCoverImageUrl(book);
     }
     try {
@@ -1038,6 +1102,19 @@ export class WebAppService extends BaseAppService {
     if (this.isUnauthorizedPrivateBook(book)) return;
     const scopedFs = this.createBookPrivateFs(book);
     if (!scopedFs) {
+      if (isActiveWebPrivateBookHash(book.hash)) {
+        await BookSvc.updateCoverImage(
+          {
+            fs: this.createDeviceOnlyFs(),
+            appPlatform: this.appPlatform,
+            localBooksDir: this.localBooksDir,
+          },
+          book,
+          imageUrl,
+          imageFile,
+        );
+        return;
+      }
       return super.updateCoverImage(book, imageUrl, imageFile);
     }
     try {
@@ -1056,6 +1133,9 @@ export class WebAppService extends BaseAppService {
     if (this.isUnauthorizedPrivateBook(book)) return false;
     const scopedFs = this.createBookPrivateFs(book);
     if (!scopedFs) {
+      if (isActiveWebPrivateBookHash(book.hash)) {
+        return BookSvc.isBookAvailable(this.createDeviceOnlyFs(), book);
+      }
       return super.isBookAvailable(book);
     }
     try {
@@ -1072,6 +1152,9 @@ export class WebAppService extends BaseAppService {
     }
     const scopedFs = this.createBookPrivateFs(book);
     if (!scopedFs) {
+      if (isActiveWebPrivateBookHash(book.hash)) {
+        return BookSvc.loadBookContent(this.createDeviceOnlyFs(), book);
+      }
       return super.loadBookContent(book);
     }
     try {
@@ -1097,6 +1180,9 @@ export class WebAppService extends BaseAppService {
     }
     const scopedFs = this.createBookPrivateFs(book);
     if (!scopedFs) {
+      if (isActiveWebPrivateBookHash(book.hash)) {
+        return BookSvc.loadBookConfig(this.createDeviceOnlyFs(), book, settings);
+      }
       return super.loadBookConfig(book, settings);
     }
     try {
@@ -1120,6 +1206,9 @@ export class WebAppService extends BaseAppService {
       }
       return;
     }
+    if (isActiveWebPrivateBookHash(book.hash)) {
+      return BookSvc.saveBookConfig(this.createDeviceOnlyFs(), book, config, settings);
+    }
     return super.saveBookConfig(book, config, settings);
   }
 
@@ -1127,6 +1216,9 @@ export class WebAppService extends BaseAppService {
     if (this.isUnauthorizedPrivateBook(book)) return null;
     const scopedFs = this.createBookPrivateFs(book);
     if (!scopedFs) {
+      if (isActiveWebPrivateBookHash(book.hash)) {
+        return BookSvc.loadBookNav(this.createDeviceOnlyFs(), book);
+      }
       return super.loadBookNav(book);
     }
     try {
@@ -1148,11 +1240,20 @@ export class WebAppService extends BaseAppService {
       }
       return;
     }
+    if (isActiveWebPrivateBookHash(book.hash)) {
+      return BookSvc.saveBookNav(this.createDeviceOnlyFs(), book, nav);
+    }
     return super.saveBookNav(book, nav);
   }
 
   override async loadLibraryBooks(): Promise<Book[]> {
-    const rawDeviceBooks = await super.loadLibraryBooks();
+    const deviceFs = this.createDeviceOnlyFs();
+    const rawDeviceBooks = await LibrarySvc.loadLibraryBooks(deviceFs, (book) =>
+      BookSvc.generateCoverImageUrl(
+        { fs: deviceFs, appPlatform: this.appPlatform, localBooksDir: this.localBooksDir },
+        book,
+      ),
+    );
     const deviceBooks = rawDeviceBooks.filter((book) => !book.nimiAccountId);
 
     const accountId = getActiveWebAccountId();
@@ -1187,12 +1288,20 @@ export class WebAppService extends BaseAppService {
     );
     const privateBooks: Book[] = [];
     for (const book of rawPrivateBooks) {
-      if (liveDeviceHashes.has(book.hash)) {
+      if (book.deletedAt && liveDeviceHashes.has(book.hash)) {
+        // Explicit deletion of a private copy falls back cleanly to the live device copy.
         activeWebPrivateBookHashes.delete(book.hash);
         continue;
       }
       book.nimiAccountId = accountId;
-      activeWebPrivateBookHashes.add(book.hash);
+      if (book.deletedAt) {
+        activeWebPrivateBookHashes.delete(book.hash);
+      } else {
+        // Live private book takes precedence over a device copy of the same hash
+        // while this account is signed in, preserving private annotations without
+        // leaking them into `Readest/Books`.
+        activeWebPrivateBookHashes.add(book.hash);
+      }
       privateBooks.push(book);
     }
 
@@ -1221,9 +1330,7 @@ export class WebAppService extends BaseAppService {
     }
 
     const privateHashes = new Set(privateBooks.map((book) => book.hash));
-    const visibleDeviceBooks = deviceBooks.filter(
-      (book) => !(book.deletedAt && privateHashes.has(book.hash)),
-    );
+    const visibleDeviceBooks = deviceBooks.filter((book) => !privateHashes.has(book.hash));
     return [...visibleDeviceBooks, ...privateBooks];
   }
 
@@ -1241,11 +1348,7 @@ export class WebAppService extends BaseAppService {
       return;
     }
 
-    const liveDeviceHashes = new Set(
-      deviceBooks.filter((book) => !book.deletedAt).map((book) => book.hash),
-    );
-
-    if (!options?.replace && privateBooks.length === 0 && liveDeviceHashes.size === 0) {
+    if (!options?.replace && privateBooks.length === 0) {
       return;
     }
 
@@ -1265,7 +1368,11 @@ export class WebAppService extends BaseAppService {
 
       assertPrivateAccountActive(accountId, startEpoch);
       for (const book of incomingPrivate) {
-        activeWebPrivateBookHashes.add(book.hash);
+        if (book.deletedAt) {
+          activeWebPrivateBookHashes.delete(book.hash);
+        } else {
+          activeWebPrivateBookHashes.add(book.hash);
+        }
       }
 
       if (options?.replace) {
@@ -1276,19 +1383,8 @@ export class WebAppService extends BaseAppService {
       const existingPrivate = await safeLoadJSON<Book[]>(scopedFs, libraryPath, 'None', []);
       assertPrivateAccountActive(accountId, startEpoch);
 
-      if (incomingPrivate.length === 0) {
-        // Only rewrite private index if a promoted live device book left a stale private row.
-        const filtered = existingPrivate.filter((book) => !liveDeviceHashes.has(book.hash));
-        if (filtered.length !== existingPrivate.length) {
-          await safeSaveJSON(scopedFs, libraryPath, 'None', filtered);
-        }
-        return;
-      }
-
       const merged = new Map<string, Book>();
-      for (const book of existingPrivate) {
-        if (!liveDeviceHashes.has(book.hash)) merged.set(book.hash, book);
-      }
+      for (const book of existingPrivate) merged.set(book.hash, book);
       for (const book of incomingPrivate) merged.set(book.hash, book);
       await safeSaveJSON(scopedFs, libraryPath, 'None', Array.from(merged.values()));
     } catch (error) {

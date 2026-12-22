@@ -40,7 +40,9 @@ import {
   isBiometricSupported,
 } from '@/services/biometric';
 import { selectDirectory } from '@/utils/bridge';
+import { eventDispatcher } from '@/utils/event';
 import { nextThemeMode } from '@/utils/ambientLight';
+import { useReadestWebAccountId } from '@/services/nimi/web-view';
 import UserAvatar from '@/components/UserAvatar';
 import MenuItem from '@/components/MenuItem';
 import Quota from '@/components/Quota';
@@ -73,6 +75,10 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
 
   const [isRefreshingMetadata, setIsRefreshingMetadata] = useState(false);
   const [refreshMetadataProgress, setRefreshMetadataProgress] = useState('');
+  const [isClearingAccountCopies, setIsClearingAccountCopies] = useState(false);
+  const webAccountId = useReadestWebAccountId();
+  const activeWebAccountId =
+    process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web' ? webAccountId : null;
   const { openDialog: openAppLockDialogInStore } = useAppLockStore();
   const isPinEnabled = !!settings.pinCodeEnabled;
   const [biometricAvailable, setBiometricAvailable] = useState(false);
@@ -190,6 +196,35 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
   const handleManageCache = () => {
     setIsDropdownOpen?.(false);
     setCacheManagerDialogVisible(true);
+  };
+
+  const handleClearAccountCopies = async () => {
+    if (!appService || !activeWebAccountId || isClearingAccountCopies) return;
+    const confirmed = await appService.ask(
+      _(
+        "Remove this account's PC-imported copies, notes, highlights, and reading progress from this browser? Locally imported device books and other accounts are kept.",
+      ),
+    );
+    if (!confirmed) return;
+    setIsClearingAccountCopies(true);
+    try {
+      const { clearCurrentAccountLocalLibrary } = await import('@/services/nimi/private-state');
+      await clearCurrentAccountLocalLibrary(activeWebAccountId);
+      setIsDropdownOpen?.(false);
+      eventDispatcher.dispatch('toast', {
+        message: _("Cleared this account's copies from this browser."),
+        timeout: 3000,
+        type: 'info',
+      });
+    } catch (error) {
+      eventDispatcher.dispatch('toast', {
+        message: error instanceof Error ? error.message : String(error),
+        timeout: 4000,
+        type: 'error',
+      });
+    } finally {
+      setIsClearingAccountCopies(false);
+    }
   };
 
   const handleRefreshMetadata = async () => {
@@ -443,6 +478,14 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
           />
           {(appService?.isMobileApp || appService?.isDesktopApp) && (
             <MenuItem label={_('Manage Cache')} onClick={handleManageCache} />
+          )}
+          {activeWebAccountId && (
+            <MenuItem
+              label={_('Clear Account Copies on This Device…')}
+              description={isClearingAccountCopies ? _('Clearing…') : ''}
+              onClick={handleClearAccountCopies}
+              disabled={isClearingAccountCopies}
+            />
           )}
           {!isPinEnabled && (
             <MenuItem

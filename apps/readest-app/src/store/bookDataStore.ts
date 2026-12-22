@@ -68,6 +68,37 @@ export const flushPendingDeviceLibrarySave = (): Promise<void> | null => {
     console.warn('Failed to flush pending device library save:', err);
   });
 };
+export const flushPendingSessionLibrarySave = (
+  accountId: string | null,
+  flushPrivateBooks?: (accountId: string, books: Book[]) => Promise<void>,
+): Promise<void> | null => {
+  if (librarySaveTimeoutId == null || !librarySaveAppService) {
+    cancelPendingLibrarySave();
+    return null;
+  }
+  const svc = librarySaveAppService;
+  cancelPendingLibrarySave();
+  const { library } = useLibraryStore.getState();
+  const deviceBooks = library.filter((book) => !book.nimiAccountId);
+  const privateBooks = accountId ? library.filter((book) => book.nimiAccountId === accountId) : [];
+  const tasks: Promise<void>[] = [];
+  if (deviceBooks.length > 0) {
+    tasks.push(
+      svc.saveLibraryBooks(deviceBooks).catch((err) => {
+        console.warn('Failed to flush pending device library save:', err);
+      }),
+    );
+  }
+  if (accountId && privateBooks.length > 0 && flushPrivateBooks) {
+    tasks.push(
+      flushPrivateBooks(accountId, privateBooks).catch((err) => {
+        console.warn('Failed to flush pending private library save:', err);
+      }),
+    );
+  }
+  if (tasks.length === 0) return null;
+  return Promise.all(tasks).then(() => undefined);
+};
 export const flushPendingLibrarySave = async () => {
   if (librarySaveTimeoutId == null || !librarySaveAppService) return;
   clearTimeout(librarySaveTimeoutId);

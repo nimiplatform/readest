@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import Dialog from '@/components/Dialog';
 import { useTranslation } from '@/hooks/useTranslation';
-import { useReadestWebView } from '@/services/nimi/web-view';
+import { clearCurrentAccountLocalLibrary } from '@/services/nimi/private-state';
+import { useReadestWebAccountId, useReadestWebView } from '@/services/nimi/web-view';
+import { getActiveWebAccountId } from '@/services/webAppService';
 import {
   getPcBooks,
   LIBRARY_INTEGRATION,
@@ -19,7 +21,9 @@ export default function PcLibraryDialog({
   onImport(file: File): Promise<void>;
 }) {
   const _ = useTranslation();
-  const scope = useReadestWebView()?.scope;
+  const webView = useReadestWebView();
+  const scope = webView?.scope;
+  const activeAccountId = useReadestWebAccountId() ?? getActiveWebAccountId();
   const transfer = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => transfer.current?.abort(), []);
   const [targets, setTargets] = useState<Array<{ targetRef: string; displayName: string }>>([]);
@@ -27,6 +31,9 @@ export default function PcLibraryDialog({
   const [books, setBooks] = useState<PcBook[]>([]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [confirmClearLocal, setConfirmClearLocal] = useState(false);
+  const [clearingLocal, setClearingLocal] = useState(false);
+  const [clearStatus, setClearStatus] = useState('');
   useEffect(() => {
     setTargets([]);
     choose('');
@@ -103,6 +110,21 @@ export default function PcLibraryDialog({
       }
     }
   };
+  const handleConfirmClearLocal = async () => {
+    if (!activeAccountId || clearingLocal) return;
+    setClearingLocal(true);
+    setError('');
+    setClearStatus('');
+    try {
+      await clearCurrentAccountLocalLibrary(activeAccountId);
+      setConfirmClearLocal(false);
+      setClearStatus(_("Cleared this account's copies from this browser."));
+    } catch (clearError) {
+      setError(clearError instanceof Error ? clearError.message : String(clearError));
+    } finally {
+      setClearingLocal(false);
+    }
+  };
   return (
     <Dialog isOpen onClose={onClose} title={_('From PC library')}>
       <div className='flex flex-col gap-3 pb-4'>
@@ -115,7 +137,7 @@ export default function PcLibraryDialog({
             className='select eink-bordered'
             aria-label={_('PC library')}
             value={selected}
-            disabled={busy}
+            disabled={busy || clearingLocal}
             onChange={(event) => choose(event.target.value)}
           >
             <option value=''>{_('Choose a library')}</option>
@@ -143,7 +165,7 @@ export default function PcLibraryDialog({
             <li key={book.hash}>
               <button
                 className='btn btn-ghost w-full justify-start'
-                disabled={busy}
+                disabled={busy || clearingLocal}
                 onClick={() => void importBook(book)}
               >
                 {book.title}
@@ -151,6 +173,57 @@ export default function PcLibraryDialog({
             </li>
           ))}
         </ul>
+        {activeAccountId && (
+          <>
+            <hr aria-hidden='true' className='border-base-200' />
+            <div className='flex flex-col gap-2'>
+              {confirmClearLocal ? (
+                <>
+                  <p className='text-base-content/80 text-xs leading-relaxed'>
+                    {_(
+                      "Remove this account's PC-imported copies, notes, highlights, and reading progress from this browser. Locally imported device books and other accounts are kept.",
+                    )}
+                  </p>
+                  <div className='flex items-center justify-end gap-2'>
+                    <button
+                      type='button'
+                      className='btn btn-ghost btn-sm eink-bordered'
+                      disabled={clearingLocal}
+                      onClick={() => setConfirmClearLocal(false)}
+                    >
+                      {_('Cancel')}
+                    </button>
+                    <button
+                      type='button'
+                      className='btn btn-error btn-sm'
+                      disabled={clearingLocal}
+                      onClick={() => void handleConfirmClearLocal()}
+                    >
+                      {clearingLocal ? _('Clearing…') : _('Confirm Clear')}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type='button'
+                  className='btn btn-ghost btn-sm eink-bordered text-error w-full justify-start'
+                  disabled={clearingLocal}
+                  onClick={() => {
+                    setClearStatus('');
+                    setConfirmClearLocal(true);
+                  }}
+                >
+                  {_('Clear account copies on this device')}
+                </button>
+              )}
+              {clearStatus && (
+                <p role='status' className='text-base-content/70 text-xs'>
+                  {clearStatus}
+                </p>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </Dialog>
   );

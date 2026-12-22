@@ -13,10 +13,10 @@ import {
   writeStoredWebAccountId,
   type PrivateStatePersistedScope,
 } from '@/services/nimi/private-state';
-import { setActiveWebAccountId } from '@/services/webAppService';
+import { getActiveWebAccountId, setActiveWebAccountId } from '@/services/webAppService';
 import { useTranslation } from '@/hooks/useTranslation';
 import i18n from '@/i18n/i18n';
-import { ReadestWebViewContext } from '@/services/nimi/web-view';
+import { ReadestWebAccountContext, ReadestWebViewContext } from '@/services/nimi/web-view';
 import appPackage from '../../package.json';
 
 function readShellAccountKey(shell: NimiShellElement): string | undefined {
@@ -27,6 +27,7 @@ function readShellAccountKey(shell: NimiShellElement): string | undefined {
 
 export default function NimiReaderSession({ children }: { children: ReactNode }) {
   const [webView, setWebView] = useState<NimiAppWebView | null>(null);
+  const [activeWebAccountId, setActiveWebAccountState] = useState<string | null>(null);
   const [activeShell, setActiveShell] = useState<NimiShellElement>();
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
   const [revokedLock, setRevokedLock] = useState(false);
@@ -61,8 +62,12 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
       let clearSequence = 0;
       let pendingClearNextAccount: string | undefined;
       let clearInFlight = false;
-      let activeClearScope: PrivateStatePersistedScope | null = null;
       let suspendedUnavailable = false;
+
+      const applyActiveWebAccount = (accountId: string | null) => {
+        setActiveWebAccountId(accountId);
+        setActiveWebAccountState(getActiveWebAccountId());
+      };
 
       const clearSession = (
         persistedScope: PrivateStatePersistedScope,
@@ -72,27 +77,27 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
         const sequence = ++clearSequence;
         pendingClearNextAccount = nextWebAccountId;
         clearInFlight = true;
-        activeClearScope = persistedScope;
         if (web && persistedScope !== 'none') {
           setClearingPrivateState(true);
         }
         const task = clearPrivateReadestState({
           web,
           persistedScope: web ? persistedScope : 'none',
-          keepAccountId: nextWebAccountId,
         });
+        if (web) {
+          setActiveWebAccountState(null);
+        }
         if (bumpWorkspace) {
           setWorkspaceEpoch((epoch) => epoch + 1);
         }
         void task.finally(() => {
           if (controller.signal.aborted || clearSequence !== sequence) return;
           clearInFlight = false;
-          activeClearScope = null;
           const nextId = pendingClearNextAccount;
           pendingClearNextAccount = undefined;
           if (web && nextId) {
             writeStoredWebAccountId(nextId);
-            setActiveWebAccountId(nextId);
+            applyActiveWebAccount(nextId);
           }
           setClearingPrivateState(false);
         });
@@ -107,15 +112,16 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
           suspendedUnavailable = false;
           setRevokedLock(true);
           setWebView(null);
-          if (web) setActiveWebAccountId(null);
           const hadPrivate =
-            Boolean(previousAccountKey) || (web && readStoredWebAccountId() !== null);
+            Boolean(previousAccountKey) ||
+            (web && (getActiveWebAccountId() !== null || readStoredWebAccountId() !== null));
           previousAccountKey = undefined;
-          if (
-            hadPrivate &&
-            !(clearInFlight && activeClearScope === 'all' && !pendingClearNextAccount)
-          ) {
-            clearSession(web ? 'all' : 'none', web);
+          if (web && clearInFlight) {
+            pendingClearNextAccount = undefined;
+          } else if (hadPrivate) {
+            clearSession(web ? 'caches-only' : 'none', web);
+          } else if (web) {
+            applyActiveWebAccount(null);
           }
           setAwaitingIdentity(false);
           return;
@@ -124,7 +130,7 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
         if (web) {
           const storedAccount = readStoredWebAccountId();
           if (identity.status === 'checking') {
-            setActiveWebAccountId(null);
+            applyActiveWebAccount(null);
             setAwaitingIdentity(storedAccount !== null);
             setWebView(view);
             return;
@@ -141,22 +147,15 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
               (previousAccountKey !== undefined && previousAccountKey !== accountKey);
             previousAccountKey = accountKey;
             setWebView(view);
-            if (switchedAccount) {
-              if (
-                !(
-                  clearInFlight &&
-                  activeClearScope === 'all' &&
-                  pendingClearNextAccount === accountKey
-                )
-              ) {
-                setActiveWebAccountId(null);
-                clearSession('all', true, accountKey);
-              }
-            } else if (clearInFlight) {
+            if (clearInFlight) {
+              // Wait for the in-flight detach flush & cache clear to complete
+              // before activating and mounting the next account.
               pendingClearNextAccount = accountKey;
+            } else if (switchedAccount) {
+              clearSession('caches-only', true, accountKey);
             } else {
               writeStoredWebAccountId(accountKey);
-              setActiveWebAccountId(accountKey);
+              applyActiveWebAccount(accountKey);
               void hydrateActiveWebAccountLibrary(accountKey);
             }
             return;
@@ -164,30 +163,42 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
 
           if (identity.status === 'unavailable') {
             // Temporarily unavailable identity: immediately stop private account
-            // access and clear volatile/AI caches without destroying persisted works.
-            const hadPrivate = Boolean(previousAccountKey) || storedAccount !== null;
+            // access and clear volatile/AI caches while preserving isolated persisted works.
+            const hadPrivate =
+              Boolean(previousAccountKey) ||
+              getActiveWebAccountId() !== null ||
+              storedAccount !== null;
             previousAccountKey = undefined;
             setWebView(null);
-            setActiveWebAccountId(null);
-            if (hadPrivate && !suspendedUnavailable) {
+            if (clearInFlight) {
+              suspendedUnavailable = true;
+              pendingClearNextAccount = undefined;
+            } else if (hadPrivate && !suspendedUnavailable) {
               suspendedUnavailable = true;
               clearSession('caches-only', true);
+            } else {
+              applyActiveWebAccount(null);
             }
             return;
           }
 
-          // Signed-out: clear account-private caches and account-owned PC copies
-          // while preserving all guest/device books, annotations, and progress.
+          // Signed-out: immediately stop access to the previous account's private
+          // namespace and clear in-memory/AI/translation/search caches while keeping
+          // both device books (`Readest/Books`) and account-isolated private works
+          // (`Readest/NimiPrivate/<accountId>/Books`) intact on disk.
           suspendedUnavailable = false;
-          const hadPrivate = Boolean(previousAccountKey) || storedAccount !== null;
+          const hadPrivate =
+            Boolean(previousAccountKey) ||
+            getActiveWebAccountId() !== null ||
+            storedAccount !== null;
           previousAccountKey = undefined;
           setWebView(null);
-          setActiveWebAccountId(null);
-          if (
-            hadPrivate &&
-            !(clearInFlight && activeClearScope === 'all' && !pendingClearNextAccount)
-          ) {
-            clearSession('all', true);
+          if (clearInFlight) {
+            pendingClearNextAccount = undefined;
+          } else if (hadPrivate) {
+            clearSession('caches-only', true);
+          } else {
+            applyActiveWebAccount(null);
           }
           return;
         }
@@ -212,29 +223,35 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
             suspendedUnavailable = false;
             setRevokedLock(isRevoked);
             const hadPrivate =
-              Boolean(previousAccountKey) || (web && readStoredWebAccountId() !== null);
+              Boolean(previousAccountKey) ||
+              (web && (getActiveWebAccountId() !== null || readStoredWebAccountId() !== null));
             previousAccountKey = undefined;
             setWebView(null);
-            if (web) setActiveWebAccountId(null);
-            if (
-              hadPrivate &&
-              !(clearInFlight && activeClearScope === 'all' && !pendingClearNextAccount)
-            ) {
-              clearSession(web ? 'all' : 'none', web);
+            if (web && clearInFlight) {
+              pendingClearNextAccount = undefined;
+            } else if (hadPrivate) {
+              clearSession(web ? 'caches-only' : 'none', web);
+            } else if (web) {
+              applyActiveWebAccount(null);
             }
             return;
           }
 
           if (identity.status === 'unavailable') {
             const hadPrivate =
-              Boolean(previousAccountKey) || (web && readStoredWebAccountId() !== null);
+              Boolean(previousAccountKey) ||
+              (web && (getActiveWebAccountId() !== null || readStoredWebAccountId() !== null));
             previousAccountKey = undefined;
             setWebView(null);
-            if (web) setActiveWebAccountId(null);
             if (web) {
-              if (hadPrivate && !suspendedUnavailable) {
+              if (clearInFlight) {
+                suspendedUnavailable = true;
+                pendingClearNextAccount = undefined;
+              } else if (hadPrivate && !suspendedUnavailable) {
                 suspendedUnavailable = true;
                 clearSession('caches-only', true);
+              } else {
+                applyActiveWebAccount(null);
               }
             } else if (hadPrivate) {
               clearSession('none', false);
@@ -260,12 +277,12 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
           }
 
           setWebView(null);
-          if (web) setActiveWebAccountId(null);
+          if (web) applyActiveWebAccount(null);
         },
         onRevoked() {
           setRevokedLock(true);
           setWebView(null);
-          if (web) setActiveWebAccountId(null);
+          if (web) applyActiveWebAccount(null);
         },
       });
 
@@ -327,9 +344,11 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
       return null;
     }
     return (
-      <ReadestWebViewContext.Provider value={webView ?? undefined} key={`web-${workspaceEpoch}`}>
-        <div id='readest-workspace'>{children}</div>
-      </ReadestWebViewContext.Provider>
+      <ReadestWebAccountContext.Provider value={activeWebAccountId}>
+        <ReadestWebViewContext.Provider value={webView ?? undefined} key={`web-${workspaceEpoch}`}>
+          <div id='readest-workspace'>{children}</div>
+        </ReadestWebViewContext.Provider>
+      </ReadestWebAccountContext.Provider>
     );
   }
 

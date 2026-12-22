@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useEnv } from '@/context/EnvContext';
 import { useBookDataStore } from '@/store/bookDataStore';
+import { useLibraryStore } from '@/store/libraryStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useNotebookDocumentStore } from '@/store/notebookDocumentStore';
 import {
@@ -34,12 +35,26 @@ export const useNotebookDocumentCoordinator = (bookKey: string | null) => {
   const { envConfig } = useEnv();
   const { user } = useAuth();
   const { settings } = useSettingsStore();
+  const bookHash = bookKey ? getBookHash(bookKey) : null;
+  const bookDataAccountId = useBookDataStore((state) =>
+    bookHash ? state.booksData[bookHash]?.book?.nimiAccountId : undefined,
+  );
+  const libraryAccountId = useLibraryStore((state) => {
+    if (!bookHash) return undefined;
+    const idx = state.hashIndex?.get(bookHash);
+    const book =
+      idx !== undefined ? state.library[idx] : state.library.find((b) => b.hash === bookHash);
+    return book && !book.deletedAt ? book.nimiAccountId : undefined;
+  });
+  const privateAccountId = bookDataAccountId ?? libraryAccountId;
 
   useEffect(() => {
-    if (!bookKey) return;
-    const bookHash = getBookHash(bookKey);
-    const profileId =
-      user?.id ?? settings.replicaDeviceId ?? settings.kosync.deviceId ?? 'anonymous-profile';
+    if (!bookKey || !bookHash) return;
+    const baseProfileId =
+      user?.id ?? settings.replicaDeviceId ?? settings.kosync?.deviceId ?? 'anonymous-profile';
+    const profileId = privateAccountId
+      ? `${baseProfileId}:nimi:${privateAccountId}`
+      : baseProfileId;
     const recoveryKey = getNotebookRecoveryKey(profileId, bookHash);
     const coordinator = createNotebookDocumentCoordinator({
       bookHash,
@@ -83,10 +98,18 @@ export const useNotebookDocumentCoordinator = (bookKey: string | null) => {
 
     return () => {
       unsubscribeBookData();
+      coordinator.stop();
       void coordinator.flush().finally(() => {
-        coordinator.stop();
         if (coordinators.get(bookHash) === coordinator) coordinators.delete(bookHash);
       });
     };
-  }, [bookKey, envConfig, settings.kosync.deviceId, settings.replicaDeviceId, user?.id]);
+  }, [
+    bookHash,
+    bookKey,
+    envConfig,
+    privateAccountId,
+    settings.kosync?.deviceId,
+    settings.replicaDeviceId,
+    user?.id,
+  ]);
 };

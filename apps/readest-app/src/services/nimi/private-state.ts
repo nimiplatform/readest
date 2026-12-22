@@ -9,11 +9,16 @@ import {
 } from '@/services/translators/cache';
 import {
   clearWebPrivateLibraryFiles,
+  flushDetachedWebPrivateLibraryBooks,
   getActiveWebAccountId,
   setActiveWebAccountId,
 } from '@/services/webAppService';
 import { useAIChatStore } from '@/store/aiChatStore';
-import { flushPendingDeviceLibrarySave, useBookDataStore } from '@/store/bookDataStore';
+import {
+  flushPendingDeviceLibrarySave,
+  flushPendingSessionLibrarySave,
+  useBookDataStore,
+} from '@/store/bookDataStore';
 import { useLibraryStore } from '@/store/libraryStore';
 import { useNotebookDocumentStore } from '@/store/notebookDocumentStore';
 import { useReaderProgressStore } from '@/store/readerProgressStore';
@@ -24,9 +29,11 @@ import { invalidateSlot } from './slots';
 export const WEB_NIMI_ACCOUNT_STORAGE_KEY = 'nimi:readest:web-account';
 const NOTEBOOK_RECOVERY_KEY_PREFIX = 'readest:notebook-recovery:';
 
-export type PrivateStatePersistedScope = 'all' | 'caches-only' | 'none';
+export type PrivateStatePersistedScope = 'caches-only' | 'none';
 
 let cancelPendingHydration: (() => void) | null = null;
+let clearStateSequence = 0;
+let inFlightClearState: Promise<void> | null = null;
 
 export function cancelPendingWebAccountLibraryHydration(): void {
   cancelPendingHydration?.();
@@ -61,18 +68,29 @@ export function clearStoredWebAccountId(): void {
   }
 }
 
-function clearPrivateNotebookRecovery(bookHashes: readonly string[]): void {
-  if (bookHashes.length === 0) return;
+function clearPrivateNotebookRecovery(
+  accountId: string,
+  bookHashes: readonly string[],
+  preserveDeviceHashes: ReadonlySet<string>,
+  clearLegacyUnscoped: boolean,
+): void {
   try {
     if (typeof localStorage === 'undefined') return;
-    const suffixes = bookHashes.map((hash) => `:${hash}`);
+    const anyAccountMarker = encodeURIComponent(':nimi:');
+    const accountMarker = `${encodeURIComponent(`:nimi:${accountId}`)}:`;
+    const unsharedSuffixes = clearLegacyUnscoped
+      ? bookHashes.filter((hash) => !preserveDeviceHashes.has(hash)).map((hash) => `:${hash}`)
+      : [];
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (
-        key &&
-        key.startsWith(NOTEBOOK_RECOVERY_KEY_PREFIX) &&
-        suffixes.some((suffix) => key.endsWith(suffix))
+      if (!key || !key.startsWith(NOTEBOOK_RECOVERY_KEY_PREFIX)) continue;
+      if (key.includes(accountMarker)) {
+        keysToRemove.push(key);
+      } else if (
+        clearLegacyUnscoped &&
+        !key.includes(anyAccountMarker) &&
+        unsharedSuffixes.some((suffix) => key.endsWith(suffix))
       ) {
         keysToRemove.push(key);
       }
@@ -86,19 +104,23 @@ function clearPrivateNotebookRecovery(bookHashes: readonly string[]): void {
 }
 
 /**
- * Clears account-scoped private caches and (when `persistedScope === 'all'`)
- * account-owned private copies imported from a Nimi PC library.
+ * Stops active access to account-private browser storage and clears volatile /
+ * AI / translation / search session caches on sign-out, account switch,
+ * temporary unavailability, or revocation.
  *
- * Guest/device books, highlights, annotations, notes, reading progress under
- * `Readest/Books`, and user display/app preferences (`settings.json` /
- * `useSettingsStore`) are always preserved.
+ * Persisted works are NEVER deleted automatically here:
+ * - Guest/device books, annotations, and progress under `Readest/Books` stay intact.
+ * - Account-isolated copies, annotations, and progress under
+ *   `Readest/NimiPrivate/<encodedAccountId>/Books` stay durably isolated on disk
+ *   (inaccessible to guest or other accounts) so signing back into the same
+ *   account restores all browser-local reading works.
+ * - Explicit user-confirmed deletion goes through `clearCurrentAccountLocalLibrary`.
  */
 export async function clearPrivateReadestState(options: {
   web: boolean;
   persistedScope: PrivateStatePersistedScope;
-  keepAccountId?: string;
 }): Promise<void> {
-  const { web, persistedScope, keepAccountId } = options;
+  const { web, persistedScope } = options;
 
   invalidateSlot('main');
   invalidateSlot('speech');
@@ -111,13 +133,19 @@ export async function clearPrivateReadestState(options: {
 
   if (!web) return;
 
-  // Stop all access to account-private storage before flushing or resetting stores.
+  const sequence = ++clearStateSequence;
+
+  // Capture any pending throttled library.json progress updates for BOTH device
+  // books and the detaching account's private books before immediately revoking
+  // private namespace access and resetting in-memory stores.
+  const detachingAccountId = getActiveWebAccountId();
+  const flushTask = flushPendingSessionLibrarySave(
+    detachingAccountId,
+    flushDetachedWebPrivateLibraryBooks,
+  );
+
   cancelPendingWebAccountLibraryHydration();
   setActiveWebAccountId(null);
-
-  // Capture any pending throttled library.json progress update for device books
-  // before resetting in-memory library state so device reading progress is never lost.
-  const flushDeviceTask = flushPendingDeviceLibrarySave();
 
   useBookDataStore.setState({ booksData: {} });
   useLibraryStore.setState(useLibraryStore.getInitialState(), true);
@@ -127,34 +155,114 @@ export async function clearPrivateReadestState(options: {
   clearLibrarySearchHistory('text');
   clearLibrarySearchHistory('books');
 
+  const previousClear = inFlightClearState;
+  const runAsyncPhase = async () => {
+    if (previousClear) {
+      await previousClear.catch(() => {});
+    }
+    if (flushTask) {
+      await flushTask;
+    }
+
+    if (persistedScope === 'none') {
+      return;
+    }
+
+    if (clearStateSequence !== sequence || getActiveWebAccountId() !== null) {
+      return;
+    }
+
+    const [aiResult, translationResult] = await Promise.allSettled([
+      aiStore.clearAll(),
+      clearTranslationCache(),
+    ]);
+    if (
+      clearStateSequence === sequence &&
+      getActiveWebAccountId() === null &&
+      aiResult.status === 'fulfilled' &&
+      translationResult.status === 'fulfilled'
+    ) {
+      clearStoredWebAccountId();
+    }
+  };
+
+  const queued = runAsyncPhase();
+  const tracked = queued
+    .catch(() => {})
+    .finally(() => {
+      if (inFlightClearState === tracked) {
+        inFlightClearState = null;
+      }
+    });
+  inFlightClearState = tracked;
+  await queued;
+}
+
+/**
+ * Explicitly clears ONLY the currently signed-in account's isolated private
+ * copies (`Readest/NimiPrivate/<encodedAccountId>/...`) and session AI/translation
+ * caches on this device, e.g. when a user finishes on a shared browser.
+ *
+ * Device books under `Readest/Books` and other accounts' isolated folders are
+ * never deleted.
+ */
+export async function clearCurrentAccountLocalLibrary(accountId: string): Promise<string[]> {
+  const normalized = accountId.trim();
+  if (!normalized || getActiveWebAccountId() !== normalized) {
+    throw new Error('Sign in with this account before clearing its copies on this device.');
+  }
+
+  cancelPendingWebAccountLibraryHydration();
+  const flushDeviceTask = flushPendingDeviceLibrarySave();
+
   if (flushDeviceTask) {
     await flushDeviceTask;
   }
-
-  if (persistedScope === 'none') {
-    return;
+  if (getActiveWebAccountId() !== normalized) {
+    throw new Error('Sign in with this account before clearing its copies on this device.');
   }
 
-  if (persistedScope === 'caches-only') {
-    // Temporary identity unavailability: stop private account access and clear
-    // volatile/persisted AI and translation caches without destroying persisted
-    // user books or annotations.
-    await Promise.allSettled([aiStore.clearAll(), clearTranslationCache()]);
-    return;
-  }
+  releaseTranslationMemory();
+  releaseContextDictionaryMemory();
+  aiStore.clearMemoryCaches();
+  clearCompletedSearchSnapshot();
+  clearLibrarySearchHistory('text');
+  clearLibrarySearchHistory('books');
+  useAIChatStore.setState(useAIChatStore.getInitialState(), true);
+  useBookDataStore.setState({ booksData: {} });
+  useReaderStore.setState(useReaderStore.getInitialState(), true);
+  useReaderProgressStore.setState({ progresses: {}, previews: {} });
+  useNotebookDocumentStore.getState().reset();
 
-  const clearPrivateFilesTask = clearWebPrivateLibraryFiles(
-    keepAccountId ? { keepAccountId } : undefined,
-  );
-  const [privateFilesResult] = await Promise.allSettled([
-    clearPrivateFilesTask,
+  const [removedHashes] = await Promise.all([
+    clearWebPrivateLibraryFiles({ onlyAccountId: normalized }),
     aiStore.clearAll(),
     clearTranslationCache(),
   ]);
-  if (privateFilesResult.status === 'fulfilled') {
-    clearPrivateNotebookRecovery(privateFilesResult.value);
-    clearStoredWebAccountId();
+
+  let survivingDeviceHashes = new Set<string>();
+  let reloadSucceeded = false;
+  try {
+    const appService = getInitializedAppService() ?? (await environmentConfig.getAppService());
+    const reloaded = await appService.loadLibraryBooks();
+    reloadSucceeded = true;
+    survivingDeviceHashes = new Set(
+      reloaded.filter((book) => !book.nimiAccountId && !book.deletedAt).map((book) => book.hash),
+    );
+    if (getActiveWebAccountId() === normalized) {
+      useLibraryStore.getState().setLibrary(reloaded);
+    }
+  } catch {
+    if (getActiveWebAccountId() === normalized) {
+      const remaining = useLibraryStore
+        .getState()
+        .library.filter((book) => book.nimiAccountId !== normalized);
+      useLibraryStore.getState().setLibrary(remaining);
+    }
   }
+
+  clearPrivateNotebookRecovery(normalized, removedHashes, survivingDeviceHashes, reloadSucceeded);
+  return removedHashes;
 }
 
 async function mergeActiveWebAccountLibrary(accountId: string): Promise<void> {
@@ -164,21 +272,37 @@ async function mergeActiveWebAccountLibrary(accountId: string): Promise<void> {
     if (getActiveWebAccountId() !== accountId) return;
     const loaded = await appService.loadLibraryBooks();
     if (getActiveWebAccountId() !== accountId) return;
-    const privateBooks = loaded.filter((book) => book.nimiAccountId === accountId);
+    const privateBooks = loaded.filter(
+      (book) => book.nimiAccountId === accountId && !book.deletedAt,
+    );
     if (privateBooks.length === 0) return;
     const current = useLibraryStore.getState().library;
     const currentPrivateHashes = new Set(
-      current.filter((book) => book.nimiAccountId === accountId).map((book) => book.hash),
+      current
+        .filter((book) => book.nimiAccountId === accountId && !book.deletedAt)
+        .map((book) => book.hash),
     );
     if (privateBooks.every((book) => currentPrivateHashes.has(book.hash))) return;
     const merged = new Map<string, Book>();
-    for (const book of loaded) {
-      merged.set(book.hash, book);
-    }
     for (const book of current) {
       if (!book.nimiAccountId || book.nimiAccountId === accountId) {
         merged.set(book.hash, book);
       }
+    }
+    const shadowedDeviceHashes: string[] = [];
+    for (const book of loaded) {
+      if (book.nimiAccountId === accountId) {
+        const previous = merged.get(book.hash);
+        if (previous && !previous.nimiAccountId) {
+          shadowedDeviceHashes.push(book.hash);
+        }
+        merged.set(book.hash, book);
+      } else if (!merged.has(book.hash)) {
+        merged.set(book.hash, book);
+      }
+    }
+    for (const hash of shadowedDeviceHashes) {
+      useBookDataStore.getState().clearBookData(hash);
     }
     useLibraryStore.getState().setLibrary(Array.from(merged.values()));
   } catch {

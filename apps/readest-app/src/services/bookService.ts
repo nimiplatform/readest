@@ -529,6 +529,13 @@ export interface ImportBookInternalOptions extends ImportBookOptions {
    * browser namespace before any write lands.
    */
   onPrepareBookStorage?: (book: Book) => void;
+  /**
+   * Optional hook invoked when a local device import matches a live
+   * account-private copy on the active shelf. The clean device copy is written
+   * under `Readest/Books/<hash>` and persisted to the device library index
+   * without mutating or deleting the signed-in account's private copy.
+   */
+  onDeviceCopyPersisted?: (book: Book) => Promise<void>;
 }
 
 /**
@@ -572,6 +579,7 @@ export async function importBook(
     osPlatform,
     nimiAccountId,
     onPrepareBookStorage,
+    onDeviceCopyPersisted,
   } = options;
   // In-place is only meaningful for formats the reader can parse natively.
   // DOCX/RTF are converted to EPUB and must be persisted into Books/ — the
@@ -756,19 +764,28 @@ export async function importBook(
     let existingBook = lookupIndex
       ? lookupIndex.byHash.get(hash)
       : books.find((b) => b.hash === hash);
-    // A soft-deleted device tombstone must never hijack an account-private PC
-    // library import into public `Readest/Books`: leave the device tombstone
-    // unmutated and create a fresh private copy in the account's namespace.
-    let replacedDeletedDeviceTombstone: Book | undefined;
-    if (
-      existingBook &&
-      !transient &&
-      existingBook.deletedAt &&
-      !existingBook.nimiAccountId &&
-      nimiAccountId
-    ) {
-      replacedDeletedDeviceTombstone = existingBook;
-      existingBook = undefined;
+    // Ownership boundaries:
+    // 1. A soft-deleted tombstone from the other ownership domain must never
+    //    hijack an import into the wrong namespace.
+    // 2. A local device import (`!nimiAccountId`) matching a live
+    //    account-private copy (`existingBook.nimiAccountId`) must NEVER strip
+    //    `nimiAccountId`, overwrite with blank config, or delete the user's
+    //    private copy/annotations. Write a clean device copy to `Readest/Books`
+    //    while keeping the live private row active on the account's shelf.
+    let replacedDeletedCrossDomainTombstone: Book | undefined;
+    let preservedPrivateBook: Book | undefined;
+    if (existingBook && !transient) {
+      if (existingBook.deletedAt && !existingBook.nimiAccountId && nimiAccountId) {
+        replacedDeletedCrossDomainTombstone = existingBook;
+        existingBook = undefined;
+      } else if (existingBook.nimiAccountId && !nimiAccountId) {
+        if (existingBook.deletedAt) {
+          replacedDeletedCrossDomainTombstone = existingBook;
+        } else {
+          preservedPrivateBook = existingBook;
+        }
+        existingBook = undefined;
+      }
     }
     const metaHash =
       isFilenameSalted(format) && existingBook?.metaHash
@@ -781,7 +798,6 @@ export async function importBook(
       ? getStableMetadataHash(loadedBook.metadata)
       : undefined;
     let metaHashMatch = false;
-    let promotedFromPrivate = false;
     let oldBookDir: string | undefined;
     if (existingBook) {
       rememberBookState(existingBook);
@@ -793,10 +809,6 @@ export async function importBook(
         }
         existingBook.deletedAt = null;
         existingBook.fileSyncDeletionRequestedAt = null;
-        if (existingBook.nimiAccountId && !nimiAccountId) {
-          delete existingBook.nimiAccountId;
-          promotedFromPrivate = true;
-        }
       }
       existingBook.createdAt = Date.now();
       existingBook.updatedAt = Date.now();
@@ -806,7 +818,7 @@ export async function importBook(
     let bestConfigData: string | undefined;
     let mergeResult: BookMergeResult | undefined;
     if (!transient && metaHash) {
-      if (!existingBook) {
+      if (!existingBook && !preservedPrivateBook) {
         const metaKey = `${metaHash}:${format}`;
         let firstMatch = lookupIndex
           ? (lookupIndex.byMetaKey.get(metaKey) ?? []).find(
@@ -848,7 +860,8 @@ export async function importBook(
       }
       // One book, last import wins: re-importing a retired version un-deletes
       // its row above, and the live version is merged into it here.
-      if (existingBook && !promotedFromPrivate) {
+      if (existingBook) {
+        onPrepareBookStorage?.(existingBook);
         mergeResult = await mergeBooks(fs, books, existingBook, lookupIndex, stableHash);
         bestConfigData = mergeResult?.configData;
       }
@@ -1069,28 +1082,30 @@ export async function importBook(
       if (!(await fs.exists(getConfigFilename(book), 'Books'))) {
         await saveBookConfigFn(book, INIT_BOOK_CONFIG);
       }
-      // Concurrent imports of identical bytes (the folder-import pool) both
-      // read `byHash` right after hashing but only write it here, after the
-      // createDir/writeFile/cover awaits — so both miss and both would push a
-      // row (#5601). Re-check synchronously after the last await and adopt
-      // the winner's row instead; the winner already wrote the same
-      // Books/<hash>/ files, ours were idempotent rewrites.
-      const raced = lookupIndex
-        ? lookupIndex.byHash.get(book.hash)
-        : books.find((b) => b.hash === book.hash);
-      if (raced && raced !== replacedDeletedDeviceTombstone) {
-        existingBook = raced;
-      } else {
-        if (replacedDeletedDeviceTombstone) {
-          const tombstoneIdx = books.indexOf(replacedDeletedDeviceTombstone);
-          if (tombstoneIdx >= 0) books[tombstoneIdx] = book;
-          else books.push(book);
+      if (!preservedPrivateBook) {
+        // Concurrent imports of identical bytes (the folder-import pool) both
+        // read `byHash` right after hashing but only write it here, after the
+        // createDir/writeFile/cover awaits — so both miss and both would push a
+        // row (#5601). Re-check synchronously after the last await and adopt
+        // the winner's row instead; the winner already wrote the same
+        // Books/<hash>/ files, ours were idempotent rewrites.
+        const raced = lookupIndex
+          ? lookupIndex.byHash.get(book.hash)
+          : books.find((b) => b.hash === book.hash);
+        if (raced && raced !== replacedDeletedCrossDomainTombstone) {
+          existingBook = raced;
         } else {
-          books.push(book);
-        }
-        if (lookupIndex) {
-          lookupIndex.byHash.set(book.hash, book);
-          indexBookKeys(lookupIndex, book, book.metaHash, stableHash);
+          if (replacedDeletedCrossDomainTombstone) {
+            const tombstoneIdx = books.indexOf(replacedDeletedCrossDomainTombstone);
+            if (tombstoneIdx >= 0) books[tombstoneIdx] = book;
+            else books.push(book);
+          } else {
+            books.push(book);
+          }
+          if (lookupIndex) {
+            lookupIndex.byHash.set(book.hash, book);
+            indexBookKeys(lookupIndex, book, book.metaHash, stableHash);
+          }
         }
       }
     } else if (metaHashMatch && oldBookDir && oldBookDir !== getDir(book)) {
@@ -1113,8 +1128,6 @@ export async function importBook(
       // Exact hash match with duplicates removed — adopt the best config
       const config = await prepareConfig(bestConfigData, mergeResult?.audiobookSourceHash);
       await fs.writeFile(getConfigFilename(book), 'Books', serializeRawConfig(config));
-    } else if (promotedFromPrivate && !(await fs.exists(getConfigFilename(book), 'Books'))) {
-      await saveBookConfigFn(book, INIT_BOOK_CONFIG);
     }
 
     // Past this point the target book/config is authoritative. A later cleanup
@@ -1197,12 +1210,22 @@ export async function importBook(
     // in-place fast path. Only persistent in-place imports go into the
     // index — transient previews are short-lived and never persisted to
     // the library so indexing them would just leak references.
-    if (lookupIndex && effectiveInPlace && !transient && typeof file === 'string') {
+    if (
+      lookupIndex &&
+      effectiveInPlace &&
+      !transient &&
+      !preservedPrivateBook &&
+      typeof file === 'string'
+    ) {
       const indexedBook = existingBook || book;
       if (indexedBook.filePath) {
         const key = normalizeFilePathForIndex(indexedBook.filePath, osPlatform);
         if (key) lookupIndex.byFilePath.set(key, indexedBook);
       }
+    }
+    if (preservedPrivateBook) {
+      await onDeviceCopyPersisted?.(book);
+      return preservedPrivateBook;
     }
     book.coverImageUrl = await generateCoverImageUrlFn(book);
     // The row we hand back is `existingBook` on a match, and its cached URL

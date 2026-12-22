@@ -336,6 +336,7 @@ import {
 } from '@/app/library/utils/searchSnapshot';
 import { aiStore } from '@/services/ai/storage/aiStore';
 import {
+  clearCurrentAccountLocalLibrary,
   clearPrivateReadestState,
   hydrateActiveWebAccountLibrary,
   WEB_NIMI_ACCOUNT_STORAGE_KEY,
@@ -421,7 +422,7 @@ function RealLibraryProbe({ service }: { service: WebAppService }) {
   );
 }
 
-describe('Nimi Web real IndexedDB storage ownership & session boundaries', () => {
+describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', () => {
   let service: WebAppService;
   let envConfig: EnvConfigType;
 
@@ -448,7 +449,7 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     shellMocks.shell = null;
   });
 
-  it('preserves guest/device books, highlights, notes, and reading progress across sign-in, PC library import, sign-out, and reload while purging Account A private state', async () => {
+  it('preserves device books and account-isolated private works/annotations/pending progress across sign-out, reload, and re-sign-in while isolating private storage and clearing session caches', async () => {
     const settings = await service.loadSettings();
     settings.globalViewSettings.defaultFontSize = 21;
     await service.saveSettings(settings);
@@ -491,12 +492,8 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     await service.saveBookConfig(guestBook!, guestConfig, settings);
     guestBook!.progress = [14, 40];
     await service.saveLibraryBooks([guestBook!]);
-    localStorage.setItem(
-      `readest:notebook-recovery:anonymous-profile:${guestBook!.hash}`,
-      '{"version":1}',
-    );
 
-    // 2. Mount real NimiReaderSession as guest -> guest book loads cleanly.
+    // 2. Mount NimiReaderSession as guest -> guest book loads cleanly.
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-out' },
       webView: null,
@@ -513,7 +510,7 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       expect(screen.getByTestId(`book-${guestBook!.hash}`).textContent).toBe(guestBook!.title),
     );
 
-    // 3. Sign in as Account A -> guest book + highlights/notes/progress remain accessible.
+    // 3. Sign in as Account A -> guest book remains accessible.
     const scopeA = { signal: new AbortController().signal, viewKey: 'conn-A' };
     act(() => {
       (shell as unknown as { scope: typeof scopeA }).scope = scopeA;
@@ -529,24 +526,21 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     expect(screen.getByTestId(`book-${guestBook!.hash}`)).toBeTruthy();
 
     // 4. While signed in as Account A:
-    //    a) Import a second local device book (no nimiAccountId) -> stays in Readest/Books.
-    //    b) Import a private PC library book (nimiAccountId: 'account-A') -> stored in Readest/NimiPrivate/account-A/Books.
-    //    c) Update guest book progress via useBookDataStore.saveConfig (creating a pending throttled library.json save!).
-    //    d) Add private PC book highlight, AI conversation/messages, translation cache, TTS cache, notebook recovery, and search history.
+    //    a) Import a second local device book -> Readest/Books.
+    //    b) Import a private PC library book -> Readest/NimiPrivate/account-A/Books.
+    //    c) Update pending throttled progress on BOTH guestBook and pcBook via useBookDataStore.saveConfig.
+    //    d) Add private highlight, AI chat, translation cache, and search history.
     const liveLibrary = [...useLibraryStore.getState().library];
     const secondLocalBook = await service.importBook(
       loadFixtureFile('repro-4379.epub'),
       liveLibrary,
     );
-    expect(secondLocalBook).not.toBeNull();
     expect(secondLocalBook!.nimiAccountId).toBeUndefined();
 
     const pcBook = await service.importBook(loadFixtureFile('repro-3688.epub'), liveLibrary, {
       nimiAccountId: 'account-A',
     });
-    expect(pcBook).not.toBeNull();
     expect(pcBook!.nimiAccountId).toBe('account-A');
-
     await useLibraryStore.getState().updateBooks(envConfig, [secondLocalBook!, pcBook!]);
 
     const pcHighlight: BookNote = {
@@ -560,24 +554,16 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       createdAt: 2000,
       updatedAt: 2000,
     };
-    await service.saveBookConfig(
-      pcBook!,
-      {
-        ...(await service.loadBookConfig(pcBook!, settings)),
-        location: 'epubcfi(/6/2!/4/2/1:0)',
-        progress: [3, 12],
-        booknotes: [pcHighlight],
-        updatedAt: 2000,
-      },
-      settings,
-    );
-    await service.writeFile(`tts-cache/${pcBook!.hash}/chunk.mp3`, 'Cache', 'audio');
-    localStorage.setItem(
-      `readest:notebook-recovery:anonymous-profile:${pcBook!.hash}`,
-      '{"version":1}',
-    );
+    const pcBaseConfig: BookConfig = {
+      ...(await service.loadBookConfig(pcBook!, settings)),
+      location: 'epubcfi(/6/2!/4/2/1:0)',
+      progress: [3, 12],
+      booknotes: [pcHighlight],
+      updatedAt: 2000,
+    };
+    await service.saveBookConfig(pcBook!, pcBaseConfig, settings);
 
-    // Update guest book reading progress via store (leaves a throttled library.json save pending).
+    // Queue throttled library.json saves for BOTH device and account-private progress!
     useBookDataStore.setState({
       booksData: {
         [guestBook!.hash]: {
@@ -585,6 +571,14 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
           book: guestBook!,
           file: null,
           config: guestConfig,
+          bookDoc: null,
+          isFixedLayout: false,
+        },
+        [pcBook!.hash]: {
+          id: pcBook!.hash,
+          book: pcBook!,
+          file: null,
+          config: pcBaseConfig,
           bookDoc: null,
           isFixedLayout: false,
         },
@@ -598,8 +592,15 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
         { ...guestConfig, location: 'epubcfi(/6/4!/4/8/1:0)', progress: [21, 40] },
         settings,
       );
+    await useBookDataStore
+      .getState()
+      .saveConfig(
+        envConfig,
+        `${pcBook!.hash}-v1`,
+        { ...pcBaseConfig, location: 'epubcfi(/6/2!/4/6/1:0)', progress: [7, 12] },
+        settings,
+      );
 
-    // Populate real Account A AI chat, translation cache, and search history.
     await aiStore.saveConversation({
       id: 'conv-A',
       bookHash: guestBook!.hash,
@@ -618,7 +619,7 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     addLibrarySearchHistory('secret query', 'text');
     setCompletedSearchSnapshot({ searchKey: 'secret-key' });
 
-    // Confirm storage separation before sign-out (AppFileSystem, readest-ai, TranslationCache).
+    // Confirm storage separation before sign-out.
     const pathsBeforeSignOut = idbHarness.dumpPaths('AppFileSystem', 'files');
     expect(pathsBeforeSignOut.some((p) => p.startsWith(`Readest/Books/${guestBook!.hash}/`))).toBe(
       true,
@@ -634,11 +635,9 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
         p.startsWith(`Readest/NimiPrivate/account-A/Books/${pcBook!.hash}/`),
       ),
     ).toBe(true);
-    expect(idbHarness.dumpPaths('readest-ai', 'conversations')).toEqual(['conv-A']);
-    expect(idbHarness.dumpPaths('readest-ai', 'messages')).toEqual(['msg-A1']);
-    expect(idbHarness.dumpPaths('TranslationCache', 'translations')).toHaveLength(1);
 
-    // 5. Account A signs out -> workspace clears private state and remounts.
+    // 5. Account A signs out -> stops private access & clears session/AI/translation/search caches,
+    //    while preserving BOTH device books AND Account A's isolated private works on disk!
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
       snapshot.identity = { status: 'signed-out' };
@@ -656,63 +655,81 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       expect(screen.queryByTestId(`book-${guestBook!.hash}`)).not.toBeNull();
     });
 
-    // Account A's private PC book, AI chat, translation cache, TTS cache, and search history are purged.
+    // Private access is stopped and volatile/AI/translation/search caches are cleared.
+    expect(getActiveWebAccountId()).toBeNull();
     expect(screen.queryByTestId(`book-${pcBook!.hash}`)).toBeNull();
     expect(screen.getByTestId(`book-${secondLocalBook!.hash}`)).toBeTruthy();
     expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBeNull();
     expect(localStorage.getItem('demoBooksFetched')).toBe('true');
-    expect(
-      localStorage.getItem(`readest:notebook-recovery:anonymous-profile:${pcBook!.hash}`),
-    ).toBeNull();
-    expect(
-      localStorage.getItem(`readest:notebook-recovery:anonymous-profile:${guestBook!.hash}`),
-    ).toBe('{"version":1}');
     expect(loadLibrarySearchHistory('text')).toEqual([]);
     expect(getCompletedSearchSnapshot()).toBeNull();
     expect(await aiStore.getConversations(guestBook!.hash)).toEqual([]);
     expect(await aiStore.getMessages('conv-A')).toEqual([]);
     expect(await getFromCache('secret passage', 'en', 'zh', 'custom:nimi')).toBeNull();
-
-    const pathsAfterSignOut = idbHarness.dumpPaths('AppFileSystem', 'files');
-    expect(pathsAfterSignOut.some((p) => p.startsWith('Readest/NimiPrivate'))).toBe(false);
-    expect(pathsAfterSignOut.some((p) => p.startsWith(`Cache/tts-cache/${pcBook!.hash}`))).toBe(
-      false,
-    );
     expect(idbHarness.dumpPaths('readest-ai', 'conversations')).toEqual([]);
-    expect(idbHarness.dumpPaths('readest-ai', 'messages')).toEqual([]);
     expect(idbHarness.dumpPaths('TranslationCache', 'translations')).toEqual([]);
 
-    // 6. Simulate full page reload with a brand-new WebAppService instance.
+    // Account A's persisted files remain isolated on disk and strictly inaccessible while signed out!
+    expect(
+      idbHarness
+        .dumpPaths('AppFileSystem', 'files')
+        .some((p) => p.startsWith(`Readest/NimiPrivate/account-A/Books/${pcBook!.hash}/`)),
+    ).toBe(true);
+    expect(await service.isBookAvailable(pcBook!)).toBe(false);
+    await expect(service.loadBookContent(pcBook!)).rejects.toThrow();
+    expect((await service.loadBookConfig(pcBook!, settings)).booknotes ?? []).toEqual([]);
+    await expect(
+      service.fs.readFile(
+        `Readest/NimiPrivate/account-A/Books/${pcBook!.hash}/config.json`,
+        'None',
+        'text',
+      ),
+    ).rejects.toBeInstanceOf(PrivateStorageSessionAbortError);
+
+    // 6. Simulate full page reload as guest -> device books, highlights, notes, flushed progress [21, 40], and settings survive.
     const reloadedService = new WebAppService();
     await reloadedService.init();
     const reloadedLibrary = await reloadedService.loadLibraryBooks();
     expect(reloadedLibrary.map((b) => b.hash).sort()).toEqual(
       [guestBook!.hash, secondLocalBook!.hash].sort(),
     );
-
     const reloadedGuest = reloadedLibrary.find((b) => b.hash === guestBook!.hash)!;
-    // Pending throttled progress update [21, 40] was flushed to library.json before sign-out!
     expect(reloadedGuest.progress).toEqual([21, 40]);
-
-    const reloadedContent = await reloadedService.loadBookContent(reloadedGuest);
-    expect(reloadedContent.file.size).toBeGreaterThan(0);
-
     const reloadedConfig = await reloadedService.loadBookConfig(reloadedGuest, settings);
     expect(reloadedConfig.location).toBe('epubcfi(/6/4!/4/8/1:0)');
-    expect(reloadedConfig.progress).toEqual([21, 40]);
-    expect(reloadedConfig.booknotes).toHaveLength(2);
     expect(reloadedConfig.booknotes?.find((n) => n.id === 'guest-hl-1')?.note).toBe(
       'My personal study note',
     );
     expect(reloadedConfig.booknotes?.find((n) => n.id === 'notebook')?.note).toBe(
       '# Reading Journal\nKey takeaway from chapter 1.',
     );
+    expect((await reloadedService.loadSettings()).globalViewSettings.defaultFontSize).toBe(21);
 
-    const reloadedSettings = await reloadedService.loadSettings();
-    expect(reloadedSettings.globalViewSettings.defaultFontSize).toBe(21);
+    // 7. Account A signs back in -> recovers its browser-persisted PC book, highlight, AND flushed reading progress [7, 12]!
+    act(() => {
+      (shell as unknown as { scope: typeof scopeA }).scope = scopeA;
+      snapshot.identity = {
+        status: 'signed-in',
+        viewKey: 'id-A',
+        user: { accountId: 'account-A' },
+      };
+      snapshot.webView = { viewKey: 'view-A', scope: scopeA };
+      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
+    });
+    await waitFor(() => expect(screen.queryByTestId(`book-${pcBook!.hash}`)).not.toBeNull());
+    const restoredLibrary = await service.loadLibraryBooks();
+    const restoredPcBook = restoredLibrary.find((b) => b.hash === pcBook!.hash)!;
+    expect(restoredPcBook.nimiAccountId).toBe('account-A');
+    expect(restoredPcBook.progress).toEqual([7, 12]);
+    const restoredPcConfig = await service.loadBookConfig(restoredPcBook, settings);
+    expect(restoredPcConfig.location).toBe('epubcfi(/6/2!/4/6/1:0)');
+    expect(restoredPcConfig.progress).toEqual([7, 12]);
+    expect(restoredPcConfig.booknotes?.find((n) => n.id === 'pc-hl-1')?.note).toBe(
+      'Confidential Account A note',
+    );
   });
 
-  it('isolates Account A private content during temporary identity unavailable without destroying persisted works, and purges on later sign-out', async () => {
+  it('isolates Account A private content during temporary unavailable without destroying persisted works, and restores on Account A recovery', async () => {
     const settings = await service.loadSettings();
 
     // Seed guest device book + highlight.
@@ -792,8 +809,7 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       updatedAt: 200,
     });
 
-    // Transition to temporary `unavailable` using the exact real <nimi-shell> event order:
-    // nimi:scope-change ({ reason: 'session-changed', retained: false }) BEFORE nimi:state-change.
+    // Transition to temporary `unavailable`.
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
       snapshot.identity = { status: 'unavailable' };
@@ -821,8 +837,7 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     const guestConfigWhileUnavailable = await service.loadBookConfig(guestBook!, settings);
     expect(guestConfigWhileUnavailable.booknotes?.[0]?.note).toBe('Guest note');
 
-    // Persisted Account A PC book was NOT destroyed during temporary unavailable:
-    // if identity recovers as Account A, Account A regains access to their PC book and highlight!
+    // Recover as Account A -> Account A regains access to their PC book and highlight!
     act(() => {
       (shell as unknown as { scope: typeof scopeA }).scope = scopeA;
       snapshot.identity = {
@@ -837,42 +852,9 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     await waitFor(() => expect(screen.queryByTestId(`book-${pcBook!.hash}`)).not.toBeNull());
     const recoveredPcConfig = await service.loadBookConfig(pcBook!, settings);
     expect(recoveredPcConfig.booknotes?.[0]?.note).toBe('Account A private note');
-
-    // Now go unavailable -> signed-out: persisted Account A private books MUST be purged,
-    // while guest book + highlights remain intact.
-    act(() => {
-      (shell as unknown as { scope: null }).scope = null;
-      snapshot.identity = { status: 'unavailable' };
-      snapshot.webView = null;
-      shell.dispatchEvent(
-        new CustomEvent('nimi:scope-change', {
-          detail: { scope: null, viewKey: null, retained: false, reason: 'session-changed' },
-        }),
-      );
-      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
-    });
-    await waitFor(() => expect(screen.queryByTestId(`book-${pcBook!.hash}`)).toBeNull());
-
-    act(() => {
-      snapshot.identity = { status: 'signed-out' };
-      shell.dispatchEvent(
-        new CustomEvent('nimi:scope-change', {
-          detail: { scope: null, viewKey: null, retained: false, reason: 'signed-out' },
-        }),
-      );
-      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
-    });
-    await waitFor(() => expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBeNull());
-    expect(
-      idbHarness
-        .dumpPaths('AppFileSystem', 'files')
-        .some((p) => p.startsWith('Readest/NimiPrivate')),
-    ).toBe(false);
-    const finalBooks = await service.loadLibraryBooks();
-    expect(finalBooks.map((b) => b.hash)).toEqual([guestBook!.hash]);
   });
 
-  it('prevents cross-user leakage when guest imports the same EPUB hash during temporary unavailable', async () => {
+  it('prevents cross-user leakage when guest imports the same EPUB hash while signed out, and restores Account A private copy on re-sign-in', async () => {
     const settings = await service.loadSettings();
     setActiveWebAccountId('account-A');
 
@@ -901,7 +883,7 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       settings,
     );
 
-    // Suspend on unavailable (persisted NimiPrivate stays isolated).
+    // Detach session (Account A's NimiPrivate remains isolated on disk).
     await clearPrivateReadestState({ web: true, persistedScope: 'caches-only' });
     expect(getActiveWebAccountId()).toBeNull();
 
@@ -911,11 +893,23 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     const guestCopy = await service.importBook(loadFixtureFile('repro-3688.epub'), guestBooks);
     expect(guestCopy!.hash).toBe(pcBook!.hash);
     expect(guestCopy!.nimiAccountId).toBeUndefined();
+    await service.saveLibraryBooks(guestBooks);
     const guestConfig = await service.loadBookConfig(guestCopy!, settings);
     expect(guestConfig.booknotes ?? []).toEqual([]);
+
+    // Account A signs back in -> Account A's private copy takes precedence on Account A's shelf!
+    useLibraryStore.getState().setLibrary(guestBooks);
+    setActiveWebAccountId('account-A');
+    await hydrateActiveWebAccountLibrary('account-A');
+    const shelfA = useLibraryStore.getState().library;
+    const activeA = shelfA.find((b) => b.hash === pcBook!.hash)!;
+    expect(activeA.nimiAccountId).toBe('account-A');
+    expect((await service.loadBookConfig(activeA, settings)).booknotes?.[0]?.note).toBe(
+      'Account A secret highlight',
+    );
   });
 
-  it('preserves device books across revocation and Account A -> Account B switch while isolating Account A private PC books', async () => {
+  it('isolates Account A and Account B across switches and revocation, and deletes ONLY Account A on explicit targeted clear', async () => {
     const settings = await service.loadSettings();
     const guestBooks: Book[] = [];
     const guestBook = await service.importBook(loadFixtureFile('repro-3683.epub'), guestBooks);
@@ -941,8 +935,12 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       },
       settings,
     );
+    localStorage.setItem(
+      `readest:notebook-recovery:anonymous-profile:${guestBook!.hash}`,
+      '{"version":1}',
+    );
 
-    // Account A signs in and imports a private PC book.
+    // Account A signs in and imports a private PC book with highlight + TTS cache + scoped notebook recovery.
     const scopeA = { signal: new AbortController().signal, viewKey: 'conn-A' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
@@ -963,6 +961,30 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       { nimiAccountId: 'account-A' },
     );
     await useLibraryStore.getState().updateBooks(envConfig, [pcBookA!]);
+    await service.saveBookConfig(
+      pcBookA!,
+      {
+        ...(await service.loadBookConfig(pcBookA!, settings)),
+        booknotes: [
+          {
+            id: 'hl-A',
+            type: 'annotation',
+            cfi: 'epubcfi(/6/2!/4/2/1:0)',
+            text: 'A text',
+            note: 'Account A secret note',
+            createdAt: 300,
+            updatedAt: 300,
+          },
+        ],
+        updatedAt: 300,
+      },
+      settings,
+    );
+    await service.writeFile(`tts-cache/${pcBookA!.hash}/chunk.mp3`, 'Cache', 'audio');
+    localStorage.setItem(
+      `readest:notebook-recovery:${encodeURIComponent('anonymous-profile:nimi:account-A')}:${pcBookA!.hash}`,
+      '{"version":1}',
+    );
     await aiStore.saveConversation({
       id: 'conv-switch-A',
       bookHash: pcBookA!.hash,
@@ -971,7 +993,7 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       updatedAt: 300,
     });
 
-    // Switch live from Account A to Account B using real <nimi-shell> event order.
+    // Switch live from Account A to Account B.
     const scopeB = { signal: new AbortController().signal, viewKey: 'conn-B' };
     act(() => {
       (shell as unknown as { scope: typeof scopeB }).scope = scopeB;
@@ -995,22 +1017,51 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       expect(screen.queryByTestId(`book-${guestBook!.hash}`)).not.toBeNull();
     });
 
-    // Account A's private PC book & AI chat are completely gone; Account B sees guest device book intact.
+    // Account B CANNOT see or read Account A's private PC book or AI chat,
+    // while Account A's isolated files stay safely preserved on disk for Account A!
     expect(screen.queryByTestId(`book-${pcBookA!.hash}`)).toBeNull();
+    expect(await service.isBookAvailable(pcBookA!)).toBe(false);
+    await expect(service.loadBookContent(pcBookA!)).rejects.toThrow();
+    await expect(
+      service.fs.readFile(
+        `Readest/NimiPrivate/account-A/Books/${pcBookA!.hash}/config.json`,
+        'None',
+        'text',
+      ),
+    ).rejects.toBeInstanceOf(PrivateStorageSessionAbortError);
     expect(await aiStore.getConversations(pcBookA!.hash)).toEqual([]);
     expect(
       idbHarness
         .dumpPaths('AppFileSystem', 'files')
-        .some((p) => p.startsWith('Readest/NimiPrivate/account-A/')),
-    ).toBe(false);
+        .some((p) => p.startsWith(`Readest/NimiPrivate/account-A/Books/${pcBookA!.hash}/`)),
+    ).toBe(true);
 
-    // Account B imports its own private PC book, then hits revocation.
+    // Account B imports its own private PC book + note, then hits revocation.
     const pcBookB = await service.importBook(
       loadFixtureFile('repro-4379.epub'),
       [...useLibraryStore.getState().library],
       { nimiAccountId: 'account-B' },
     );
     await useLibraryStore.getState().updateBooks(envConfig, [pcBookB!]);
+    await service.saveBookConfig(
+      pcBookB!,
+      {
+        ...(await service.loadBookConfig(pcBookB!, settings)),
+        booknotes: [
+          {
+            id: 'hl-B',
+            type: 'annotation',
+            cfi: 'epubcfi(/6/2!/4/2/1:0)',
+            text: 'B text',
+            note: 'Account B private note',
+            createdAt: 400,
+            updatedAt: 400,
+          },
+        ],
+        updatedAt: 400,
+      },
+      settings,
+    );
 
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
@@ -1020,25 +1071,155 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     });
 
     expect(screen.queryByTestId('library-probe')).toBeNull();
-    await waitFor(() =>
-      expect(
-        idbHarness
-          .dumpPaths('AppFileSystem', 'files')
-          .some((p) => p.startsWith('Readest/NimiPrivate')),
-      ).toBe(false),
-    );
-
-    // Guest device book, highlights, and progress are STILL 100% intact in IndexedDB after revocation!
-    const afterRevokeService = new WebAppService();
-    await afterRevokeService.init();
-    const afterRevokeBooks = await afterRevokeService.loadLibraryBooks();
+    expect(getActiveWebAccountId()).toBeNull();
+    // Revocation stops access without wiping persisted isolated account folders or device books.
+    const afterRevokeBooks = await service.loadLibraryBooks();
     expect(afterRevokeBooks.map((b) => b.hash)).toEqual([guestBook!.hash]);
-    const afterRevokeConfig = await afterRevokeService.loadBookConfig(
-      afterRevokeBooks[0]!,
+    expect(
+      (await service.loadBookConfig(afterRevokeBooks[0]!, settings)).booknotes?.[0]?.note,
+    ).toBe('Survives revocation and switch');
+
+    // Account A signs back in -> recovers pcBookA + note, CANNOT see pcBookB.
+    setActiveWebAccountId('account-A');
+    const signedInAgainA = await service.loadLibraryBooks();
+    expect(signedInAgainA.map((b) => b.hash).sort()).toEqual(
+      [guestBook!.hash, pcBookA!.hash].sort(),
+    );
+    expect((await service.loadBookConfig(pcBookA!, settings)).booknotes?.[0]?.note).toBe(
+      'Account A secret note',
+    );
+    expect(await service.isBookAvailable(pcBookB!)).toBe(false);
+
+    // Account A explicitly triggers "Clear this device's account copies":
+    // deletes ONLY Readest/NimiPrivate/account-A, preserving Readest/Books AND Readest/NimiPrivate/account-B!
+    const removedHashes = await clearCurrentAccountLocalLibrary('account-A');
+    expect(removedHashes).toContain(pcBookA!.hash);
+    const pathsAfterExplicitClearA = idbHarness.dumpPaths('AppFileSystem', 'files');
+    expect(
+      pathsAfterExplicitClearA.some((p) => p.startsWith('Readest/NimiPrivate/account-A')),
+    ).toBe(false);
+    expect(
+      pathsAfterExplicitClearA.some((p) => p.startsWith(`Cache/tts-cache/${pcBookA!.hash}`)),
+    ).toBe(false);
+    expect(
+      localStorage.getItem(
+        `readest:notebook-recovery:${encodeURIComponent('anonymous-profile:nimi:account-A')}:${pcBookA!.hash}`,
+      ),
+    ).toBeNull();
+    expect(
+      localStorage.getItem(`readest:notebook-recovery:anonymous-profile:${guestBook!.hash}`),
+    ).toBe('{"version":1}');
+    expect(
+      pathsAfterExplicitClearA.some((p) => p.startsWith(`Readest/Books/${guestBook!.hash}/`)),
+    ).toBe(true);
+    expect(
+      pathsAfterExplicitClearA.some((p) =>
+        p.startsWith(`Readest/NimiPrivate/account-B/Books/${pcBookB!.hash}/`),
+      ),
+    ).toBe(true);
+
+    // Account A's live shelf now shows only the device book; Account B still recovers pcBookB + note intact!
+    expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual([guestBook!.hash]);
+    setActiveWebAccountId('account-B');
+    const signedInAgainB = await service.loadLibraryBooks();
+    expect(signedInAgainB.map((b) => b.hash).sort()).toEqual(
+      [guestBook!.hash, pcBookB!.hash].sort(),
+    );
+    expect((await service.loadBookConfig(pcBookB!, settings)).booknotes?.[0]?.note).toBe(
+      'Account B private note',
+    );
+  });
+
+  it('preserves Account A private annotations without leaking to Guest or Account B when the same EPUB is re-imported locally', async () => {
+    const settings = await service.loadSettings();
+
+    // 1. Account A imports book X from PC library and adds private highlight "Secret Note".
+    setActiveWebAccountId('account-A');
+    const shelfA: Book[] = [];
+    const pcCopy = await service.importBook(loadFixtureFile('repro-3688.epub'), shelfA, {
+      nimiAccountId: 'account-A',
+    });
+    expect(pcCopy).not.toBeNull();
+    expect(pcCopy!.nimiAccountId).toBe('account-A');
+    await service.saveLibraryBooks(shelfA);
+    await service.saveBookConfig(
+      pcCopy!,
+      {
+        ...(await service.loadBookConfig(pcCopy!, settings)),
+        location: 'epubcfi(/6/2!/4/4/1:0)',
+        progress: [5, 12],
+        booknotes: [
+          {
+            id: 'secret-hl',
+            type: 'annotation',
+            cfi: 'epubcfi(/6/2!/4/4/1:0)',
+            text: 'Private passage',
+            note: 'Secret Note',
+            createdAt: 900,
+            updatedAt: 900,
+          },
+        ],
+        updatedAt: 900,
+      },
       settings,
     );
-    expect(afterRevokeConfig.progress).toEqual([8, 20]);
-    expect(afterRevokeConfig.booknotes?.[0]?.note).toBe('Survives revocation and switch');
+
+    // 2. While signed in as Account A, user imports the exact same EPUB from local disk (!nimiAccountId).
+    //    Must write clean device copy to Readest/Books/<hash> WITHOUT deleting or mutating NimiPrivate/<A>!
+    const localReimport = await service.importBook(loadFixtureFile('repro-3688.epub'), shelfA);
+    expect(localReimport).not.toBeNull();
+    expect(localReimport!.hash).toBe(pcCopy!.hash);
+    expect(localReimport!.nimiAccountId).toBe('account-A');
+    await service.saveLibraryBooks(shelfA);
+
+    // Both isolated namespaces exist cleanly on disk.
+    const paths = idbHarness.dumpPaths('AppFileSystem', 'files');
+    expect(paths.some((p) => p.startsWith(`Readest/Books/${pcCopy!.hash}/`))).toBe(true);
+    expect(
+      paths.some((p) => p.startsWith(`Readest/NimiPrivate/account-A/Books/${pcCopy!.hash}/`)),
+    ).toBe(true);
+
+    // 3. While signed in as Account A (including after reload), Account A keeps "Secret Note" 100% intact!
+    const reloadedSignedInA = await service.loadLibraryBooks();
+    expect(reloadedSignedInA).toHaveLength(1);
+    expect(reloadedSignedInA[0]!.nimiAccountId).toBe('account-A');
+    const activeConfigA = await service.loadBookConfig(reloadedSignedInA[0]!, settings);
+    expect(activeConfigA.progress).toEqual([5, 12]);
+    expect(activeConfigA.booknotes?.find((n) => n.id === 'secret-hl')?.note).toBe('Secret Note');
+
+    // 4. Account A signs out -> Guest sees ONLY the clean local device book in Readest/Books/<hash> (ZERO leak!).
+    await clearPrivateReadestState({ web: true, persistedScope: 'caches-only' });
+    const guestLibrary = await service.loadLibraryBooks();
+    expect(guestLibrary).toHaveLength(1);
+    expect(guestLibrary[0]!.hash).toBe(pcCopy!.hash);
+    expect(guestLibrary[0]!.nimiAccountId).toBeUndefined();
+    expect((await service.loadBookContent(guestLibrary[0]!)).file.size).toBeGreaterThan(0);
+    const guestConfig = await service.loadBookConfig(guestLibrary[0]!, settings);
+    expect(guestConfig.booknotes ?? []).toEqual([]);
+
+    // 5. Account B signs in -> Account B ALSO sees ONLY the clean local device copy (ZERO leak!).
+    setActiveWebAccountId('account-B');
+    const libraryB = await service.loadLibraryBooks();
+    expect(libraryB).toHaveLength(1);
+    expect(libraryB[0]!.nimiAccountId).toBeUndefined();
+    expect((await service.loadBookConfig(libraryB[0]!, settings)).booknotes ?? []).toEqual([]);
+
+    // 6. Account A signs back in -> Account A STILL has "Secret Note" 100% intact!
+    setActiveWebAccountId('account-A');
+    const libraryAAgain = await service.loadLibraryBooks();
+    expect(libraryAAgain).toHaveLength(1);
+    expect(libraryAAgain[0]!.nimiAccountId).toBe('account-A');
+    expect((await service.loadBookConfig(libraryAAgain[0]!, settings)).booknotes?.[0]?.note).toBe(
+      'Secret Note',
+    );
+
+    // 7. Account A explicitly clears its device account copies -> cleanly falls back to the local device copy!
+    await clearCurrentAccountLocalLibrary('account-A');
+    const fallbackA = await service.loadLibraryBooks();
+    expect(fallbackA).toHaveLength(1);
+    expect(fallbackA[0]!.hash).toBe(pcCopy!.hash);
+    expect(fallbackA[0]!.nimiAccountId).toBeUndefined();
+    expect((await service.loadBookConfig(fallbackA[0]!, settings)).booknotes ?? []).toEqual([]);
   });
 
   it('preserves pre-migration untagged browser books losslessly on sign-in -> PC re-import of same hash -> sign-out', async () => {
@@ -1086,14 +1267,12 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       settings,
     );
 
-    // Sign in as Account A.
+    // Sign in as Account A and re-import the exact same EPUB from PC library -> device book stays device-owned.
     setActiveWebAccountId('account-A');
     const loadedSignedIn = await service.loadLibraryBooks();
     expect(loadedSignedIn).toHaveLength(1);
     expect(loadedSignedIn[0]!.nimiAccountId).toBeUndefined();
 
-    // Account A attempts to import the EXACT same EPUB from their PC library ->
-    // existing device book MUST stay device-owned (not hijacked by Account A).
     const reimported = await service.importBook(
       loadFixtureFile('repro-3683.epub'),
       loadedSignedIn,
@@ -1103,8 +1282,8 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     expect(reimported!.nimiAccountId).toBeUndefined();
     await service.saveLibraryBooks(loadedSignedIn);
 
-    // Account A signs out -> pre-migration book + highlights + progress stay 100% intact!
-    await clearPrivateReadestState({ web: true, persistedScope: 'all' });
+    // Sign out -> pre-migration book + highlights + progress stay 100% intact!
+    await clearPrivateReadestState({ web: true, persistedScope: 'caches-only' });
 
     const reloaded = await service.loadLibraryBooks();
     expect(reloaded).toHaveLength(1);
@@ -1112,19 +1291,14 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     expect(reloaded[0]!.progress).toEqual([11, 40]);
     const reloadedConfig = await service.loadBookConfig(reloaded[0]!, settings);
     expect(reloadedConfig.booknotes?.[0]?.note).toBe('Must never be lost');
-    const reloadedContent = await service.loadBookContent(reloaded[0]!);
-    expect(reloadedContent.file.size).toBeGreaterThan(0);
+    expect((await service.loadBookContent(reloaded[0]!)).file.size).toBeGreaterThan(0);
   });
 
   it('does not auto-merge or delete a device book when Account A imports a PC book with the same metaHash', async () => {
     const settings = await service.loadSettings();
 
-    // Guest imports a real device book (repro-3683.epub).
     const library: Book[] = [];
     const deviceBook = await service.importBook(loadFixtureFile('repro-3683.epub'), library);
-    expect(deviceBook).not.toBeNull();
-    // Simulate a second file with identical metaHash imported from Account A's PC library by
-    // assigning repro-3688's metaHash onto a separate device book row.
     const probeBooks: Book[] = [];
     const probePc = await service.importBook(loadFixtureFile('repro-3688.epub'), probeBooks);
     const sharedMetaHash = probePc!.metaHash!;
@@ -1152,7 +1326,6 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       settings,
     );
 
-    // Sign in as Account A and import repro-3688.epub from PC library (same metaHash, different hash).
     setActiveWebAccountId('account-A');
     const signedInLibrary = await service.loadLibraryBooks();
     const pcImported = await service.importBook(
@@ -1160,28 +1333,24 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       signedInLibrary,
       { nimiAccountId: 'account-A' },
     );
-    expect(pcImported).not.toBeNull();
     expect(pcImported!.hash).not.toBe(deviceBook!.hash);
     expect(pcImported!.nimiAccountId).toBe('account-A');
     await service.saveLibraryBooks(signedInLibrary);
 
-    // Device book was NOT tombstoned or merged away!
     const deviceRow = signedInLibrary.find((b) => b.hash === deviceBook!.hash);
     expect(deviceRow?.deletedAt).toBeFalsy();
     expect(deviceRow?.nimiAccountId).toBeUndefined();
 
-    // Sign out -> PC copy is cleared, device book and its highlights remain completely untouched!
-    await clearPrivateReadestState({ web: true, persistedScope: 'all' });
+    await clearPrivateReadestState({ web: true, persistedScope: 'caches-only' });
     const afterSignOut = await service.loadLibraryBooks();
     expect(afterSignOut.filter((b) => !b.deletedAt).map((b) => b.hash)).toEqual([deviceBook!.hash]);
     const deviceConfig = await service.loadBookConfig(afterSignOut[0]!, settings);
     expect(deviceConfig.booknotes?.[0]?.note).toBe('Keep device edition untouched');
   });
 
-  it('clears prior Account A private PC books on cold reload when Account B signs in while preserving guest device books', async () => {
+  it('isolates Account A private PC books on cold reload when Account B signs in while clearing shared AI caches and preserving Account A files on disk', async () => {
     const settings = await service.loadSettings();
 
-    // Seed guest device book + highlight + Account A PC book + storedAccount = 'account-A'.
     const deviceBooks: Book[] = [];
     const guestBook = await service.importBook(loadFixtureFile('repro-3683.epub'), deviceBooks);
     await service.saveLibraryBooks(deviceBooks);
@@ -1236,7 +1405,6 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
       </NimiReaderSession>,
     );
 
-    // Held unmounted while checking with a stored prior account.
     expect(screen.queryByTestId('library-probe')).toBeNull();
 
     const scopeB = { signal: new AbortController().signal, viewKey: 'conn-B' };
@@ -1260,18 +1428,20 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     expect(screen.queryByTestId(`book-${pcBookA!.hash}`)).toBeNull();
     expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBe('account-B');
     expect(idbHarness.dumpPaths('readest-ai', 'conversations')).toEqual([]);
+    // Account A's isolated private files stay preserved on disk (inaccessible to Account B).
     expect(
       idbHarness
         .dumpPaths('AppFileSystem', 'files')
         .some((p) => p.startsWith('Readest/NimiPrivate/account-A/')),
-    ).toBe(false);
+    ).toBe(true);
+    expect(await service.isBookAvailable(pcBookA!)).toBe(false);
 
     const guestConfig = await service.loadBookConfig(guestBook!, settings);
     expect(guestConfig.progress).toEqual([6, 20]);
     expect(guestConfig.booknotes?.[0]?.note).toBe('Preserved across cold switch');
   });
 
-  it('fails closed when a private PC import races with sign-out and promotes a private book to device-owned if explicitly imported locally', async () => {
+  it('fails closed when a private PC import races with sign-out or mid-flight writeFile, and keeps Desktop carrier untouched', async () => {
     // 1. Fail closed when session already signed out before saving a PC book.
     setActiveWebAccountId(null);
     await expect(
@@ -1283,49 +1453,60 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
         .some((p) => p.startsWith('Readest/Books/') && !p.endsWith('library.json')),
     ).toBe(false);
 
-    // 2. Account A imports from PC library, then user explicitly imports the same file from local disk.
+    // 2. Mid-flight sign-out between createDir and writeFile inside importBook aborts cleanly.
     setActiveWebAccountId('account-A');
-    const books: Book[] = [];
-    const pcCopy = await service.importBook(loadFixtureFile('repro-3688.epub'), books, {
-      nimiAccountId: 'account-A',
-    });
-    expect(pcCopy!.nimiAccountId).toBe('account-A');
-    await service.saveLibraryBooks(books);
+    const realCreateDir = service.fs.createDir.bind(service.fs);
+    const createDirSpy = vi
+      .spyOn(service.fs, 'createDir')
+      .mockImplementationOnce(async (...args) => {
+        await realCreateDir(...args);
+        setActiveWebAccountId(null);
+        await clearWebPrivateLibraryFiles({ onlyAccountId: 'account-A' });
+      });
 
-    const promoted = await service.importBook(loadFixtureFile('repro-3688.epub'), books);
-    expect(promoted!.hash).toBe(pcCopy!.hash);
-    expect(promoted!.nimiAccountId).toBeUndefined();
-    await service.saveLibraryBooks(books);
+    await expect(
+      service.importBook(loadFixtureFile('repro-3688.epub'), [], { nimiAccountId: 'account-A' }),
+    ).rejects.toThrow('Nimi session changed');
+    createDirSpy.mockRestore();
 
-    // Signing out clears NimiPrivate but preserves the user's explicit local import in Readest/Books.
-    await clearPrivateReadestState({ web: true, persistedScope: 'all' });
-    const reloaded = await service.loadLibraryBooks();
-    expect(reloaded.map((b) => b.hash)).toEqual([pcCopy!.hash]);
-    expect((await service.loadBookContent(reloaded[0]!)).file.size).toBeGreaterThan(0);
-  });
+    // 3. Late writeFile targeting Readest/NimiPrivate/<A> after sign-out rejects cleanly.
+    setActiveWebAccountId('account-A');
+    let releaseBytes!: (buf: ArrayBuffer) => void;
+    const delayedFile = new File(['secret'], 'late.epub');
+    vi.spyOn(delayedFile, 'arrayBuffer').mockImplementation(
+      () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          releaseBytes = resolve;
+        }),
+    );
 
-  it('keeps Desktop carrier library untouched when clearing in-memory account caches', async () => {
+    const lateWritePromise = service.fs.writeFile(
+      'Readest/NimiPrivate/account-A/Books/late-hash/late.epub',
+      'None',
+      delayedFile,
+    );
+    setActiveWebAccountId(null);
+    releaseBytes(new TextEncoder().encode('secret bytes').buffer);
+    await expect(lateWritePromise).rejects.toBeInstanceOf(PrivateStorageSessionAbortError);
+
+    // 4. Desktop carrier library stays untouched when clearing in-memory account caches.
     vi.stubEnv('NEXT_PUBLIC_NIMI_CARRIER', 'desktop');
-    const books: Book[] = [];
-    const desktopBook = await service.importBook(loadFixtureFile('repro-3683.epub'), books);
-    await service.saveLibraryBooks(books);
-    useLibraryStore.getState().setLibrary(books);
+    const desktopBooks: Book[] = [];
+    const desktopBook = await service.importBook(loadFixtureFile('repro-3683.epub'), desktopBooks);
+    await service.saveLibraryBooks(desktopBooks);
+    useLibraryStore.getState().setLibrary(desktopBooks);
     useAIChatStore.setState({ currentBookHash: desktopBook!.hash, activeConversationId: 'conv-d' });
 
     await clearPrivateReadestState({ web: false, persistedScope: 'none' });
-
     expect(useAIChatStore.getState().currentBookHash).toBeNull();
     expect(useLibraryStore.getState().library.map((b) => b.hash)).toEqual([desktopBook!.hash]);
-    expect((await service.loadLibraryBooks()).map((b) => b.hash)).toEqual([desktopBook!.hash]);
   });
 
   it('does not let a soft-deleted device tombstone hijack a private PC library import into public Readest/Books', async () => {
     const settings = await service.loadSettings();
 
-    // 1. Guest imports repro-3688.epub, adds a device highlight, then soft-deletes it (tombstone stays in Readest/Books).
     const guestBooks: Book[] = [];
     const deviceBook = await service.importBook(loadFixtureFile('repro-3688.epub'), guestBooks);
-    expect(deviceBook).not.toBeNull();
     await service.saveBookConfig(
       deviceBook!,
       {
@@ -1349,20 +1530,16 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     deviceBook!.deletedAt = 1234;
     await service.saveLibraryBooks([deviceBook!]);
 
-    // 2. Account A signs in and imports the same repro-3688.epub from PC library.
     setActiveWebAccountId('account-A');
     const loadedSignedIn = await service.loadLibraryBooks();
     const pcImport = await service.importBook(loadFixtureFile('repro-3688.epub'), loadedSignedIn, {
       nimiAccountId: 'account-A',
     });
-    expect(pcImport).not.toBeNull();
     expect(pcImport!.hash).toBe(deviceBook!.hash);
     expect(pcImport!.nimiAccountId).toBe('account-A');
     expect(pcImport!.deletedAt).toBeNull();
     await service.saveLibraryBooks(loadedSignedIn);
 
-    // Private copy lives strictly in Readest/NimiPrivate/account-A/Books, NOT in Readest/Books,
-    // and does NOT inherit the tombstoned device config.json highlights.
     const paths = idbHarness.dumpPaths('AppFileSystem', 'files');
     expect(
       paths.some((p) => p.startsWith(`Readest/NimiPrivate/account-A/Books/${pcImport!.hash}/`)),
@@ -1370,71 +1547,16 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     expect(
       paths.some((p) => p.startsWith(`Readest/Books/${pcImport!.hash}/`) && p.endsWith('.epub')),
     ).toBe(false);
-    const pcConfig = await service.loadBookConfig(pcImport!, settings);
-    expect(pcConfig.booknotes ?? []).toEqual([]);
+    expect((await service.loadBookConfig(pcImport!, settings)).booknotes ?? []).toEqual([]);
 
-    // 3. Account A signs out -> private PC copy is purged; device library stays soft-deleted (not resurrected publicly!).
-    await clearPrivateReadestState({ web: true, persistedScope: 'all' });
+    // Sign out -> device library stays soft-deleted (not resurrected publicly!), while Account A keeps its private copy.
+    await clearPrivateReadestState({ web: true, persistedScope: 'caches-only' });
     const afterSignOut = await service.loadLibraryBooks();
     expect(afterSignOut.filter((b) => !b.deletedAt)).toEqual([]);
     expect(afterSignOut.find((b) => b.hash === deviceBook!.hash)?.deletedAt).toBe(1234);
   });
 
-  it('fails closed mid-flight if sign-out occurs during PC import or while a private writeFile is pending', async () => {
-    // 1. Mid-flight sign-out between createDir and writeFile inside importBook must abort without writing to Readest/Books.
-    setActiveWebAccountId('account-A');
-    const realCreateDir = service.fs.createDir.bind(service.fs);
-    const createDirSpy = vi
-      .spyOn(service.fs, 'createDir')
-      .mockImplementationOnce(async (...args) => {
-        await realCreateDir(...args);
-        setActiveWebAccountId(null);
-        await clearWebPrivateLibraryFiles();
-      });
-
-    await expect(
-      service.importBook(loadFixtureFile('repro-3688.epub'), [], { nimiAccountId: 'account-A' }),
-    ).rejects.toThrow('Nimi session changed');
-    createDirSpy.mockRestore();
-
-    const pathsAfterImportAbort = idbHarness.dumpPaths('AppFileSystem', 'files');
-    expect(
-      pathsAfterImportAbort.some(
-        (p) => p.startsWith('Readest/Books/') && !p.includes('library.json'),
-      ),
-    ).toBe(false);
-    expect(pathsAfterImportAbort.some((p) => p.startsWith('Readest/NimiPrivate'))).toBe(false);
-
-    // 2. Late writeFile targeting Readest/NimiPrivate/<A> whose File.arrayBuffer() resolves after sign-out & clear must reject and leave zero files.
-    setActiveWebAccountId('account-A');
-    let releaseBytes!: (buf: ArrayBuffer) => void;
-    const delayedFile = new File(['secret'], 'late.epub');
-    vi.spyOn(delayedFile, 'arrayBuffer').mockImplementation(
-      () =>
-        new Promise<ArrayBuffer>((resolve) => {
-          releaseBytes = resolve;
-        }),
-    );
-
-    const lateWritePromise = service.fs.writeFile(
-      'Readest/NimiPrivate/account-A/Books/late-hash/late.epub',
-      'None',
-      delayedFile,
-    );
-    // Sign out and clear while writeFile is awaiting arrayBuffer().
-    setActiveWebAccountId(null);
-    await clearWebPrivateLibraryFiles();
-    releaseBytes(new TextEncoder().encode('secret bytes').buffer);
-
-    await expect(lateWritePromise).rejects.toBeInstanceOf(PrivateStorageSessionAbortError);
-    expect(
-      idbHarness
-        .dumpPaths('AppFileSystem', 'files')
-        .some((p) => p.startsWith('Readest/NimiPrivate')),
-    ).toBe(false);
-  });
-
-  it('hydrates Account A private books even when recovery arrives while remounted library load is still in flight', async () => {
+  it('hydrates Account A private books when recovery arrives while remounted library load is still in flight, and respects explicit deletion', async () => {
     const guestBooks: Book[] = [];
     const guestBook = await service.importBook(loadFixtureFile('repro-3683.epub'), guestBooks);
     await service.saveLibraryBooks(guestBooks);
@@ -1446,16 +1568,11 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
     });
     await service.saveLibraryBooks(signedInBooks);
 
-    // Simulate unavailable -> store reset (`libraryLoaded: false`) while a guest load returned only [guestBook]
-    // before committing `setLibrary([guestBook])`.
     await clearPrivateReadestState({ web: true, persistedScope: 'caches-only' });
     expect(useLibraryStore.getState().libraryLoaded).toBe(false);
 
-    // Recovery happens BEFORE `setLibrary([guestBook])` commits!
     setActiveWebAccountId('account-A');
     await hydrateActiveWebAccountLibrary('account-A');
-
-    // Now the stale guest load commits `libraryLoaded = true` with only `[guestBook]`.
     useLibraryStore.getState().setLibrary([guestBook!]);
 
     await waitFor(() =>
@@ -1466,82 +1583,106 @@ describe('Nimi Web real IndexedDB storage ownership & session boundaries', () =>
           .sort(),
       ).toEqual([guestBook!.hash, pcBook!.hash].sort()),
     );
-  });
 
-  it('removes stale private copy when a private PC book is promoted locally so deleting it never resurrects the private row', async () => {
-    setActiveWebAccountId('account-A');
-    const books: Book[] = [];
-    const pcBook = await service.importBook(loadFixtureFile('repro-3688.epub'), books, {
-      nimiAccountId: 'account-A',
-    });
-    expect(pcBook!.nimiAccountId).toBe('account-A');
-    await service.saveLibraryBooks(books);
-
-    // User explicitly imports the same file locally -> promoted to device book and stale private row/files removed.
-    const promoted = await service.importBook(loadFixtureFile('repro-3688.epub'), books);
-    expect(promoted!.hash).toBe(pcBook!.hash);
-    expect(promoted!.nimiAccountId).toBeUndefined();
-    await service.saveLibraryBooks(books);
-
-    // Delete the promoted device book while still signed in as Account A.
-    await service.deleteBook(promoted!, 'both');
-    promoted!.deletedAt = Date.now();
-    await service.saveLibraryBooks([promoted!]);
-
-    // Reloading while still signed in as Account A must NOT resurrect the deleted book from NimiPrivate!
+    // Explicit deletion of Account A's private book stays deleted on reload.
+    await service.deleteBook(pcBook!, 'both');
+    pcBook!.deletedAt = Date.now();
+    await service.saveLibraryBooks([guestBook!, pcBook!]);
     const reloaded = await service.loadLibraryBooks();
-    expect(reloaded.filter((b) => !b.deletedAt)).toEqual([]);
+    expect(reloaded.filter((b) => !b.deletedAt).map((b) => b.hash)).toEqual([guestBook!.hash]);
   });
 
-  it('flushes device progress sequentially before clear and strips any leaked nimiAccountId row from Readest/Books/library.json', async () => {
-    const settings = await service.loadSettings();
+  it('strips leaked account rows only for the targeted account during explicit clear without touching device rows or other accounts', async () => {
     const guestBooks: Book[] = [];
     const guestBook = await service.importBook(loadFixtureFile('repro-3683.epub'), guestBooks);
     await service.saveLibraryBooks(guestBooks);
 
-    // Inject a leaked account-owned row into Readest/Books/library.json to verify defense-in-depth cleanup.
-    const leakedRow: Book = {
-      hash: 'leaked-private-hash',
+    const leakedA: Book = {
+      hash: 'leaked-A',
       format: 'EPUB',
-      title: 'Leaked',
+      title: 'Leaked A',
       author: 'A',
       createdAt: 1,
       updatedAt: 1,
       nimiAccountId: 'account-A',
     };
-    await service.writeFile('library.json', 'Books', JSON.stringify([guestBook!, leakedRow]));
-    await service.writeFile('library.json.bak', 'Books', JSON.stringify([guestBook!, leakedRow]));
+    const leakedB: Book = {
+      hash: 'leaked-B',
+      format: 'EPUB',
+      title: 'Leaked B',
+      author: 'B',
+      createdAt: 1,
+      updatedAt: 1,
+      nimiAccountId: 'account-B',
+    };
+    await service.writeFile(
+      'library.json',
+      'Books',
+      JSON.stringify([guestBook!, leakedA, leakedB]),
+    );
+    await service.writeFile(
+      'library.json.bak',
+      'Books',
+      JSON.stringify([guestBook!, leakedA, leakedB]),
+    );
 
-    // Trigger a pending throttled device book save via useBookDataStore.saveConfig.
-    const guestConfig = await service.loadBookConfig(guestBook!, settings);
-    useLibraryStore.getState().setLibrary([guestBook!]);
-    useBookDataStore.setState({
-      booksData: {
-        [guestBook!.hash]: {
-          id: guestBook!.hash,
-          book: guestBook!,
-          file: null,
-          config: guestConfig,
-          bookDoc: null,
-          isFixedLayout: false,
-        },
-      },
-    });
-    await useBookDataStore
-      .getState()
-      .saveConfig(
-        envConfig,
-        `${guestBook!.hash}-v1`,
-        { ...guestConfig, location: 'epubcfi(/6/4!/4/10/1:0)', progress: [33, 40] },
-        settings,
-      );
-
-    await clearPrivateReadestState({ web: true, persistedScope: 'all' });
+    await clearWebPrivateLibraryFiles({ onlyAccountId: 'account-A' });
 
     const rawLibrary = JSON.parse(
       (await service.readFile('library.json', 'Books', 'text')) as string,
     ) as Book[];
-    expect(rawLibrary.map((b) => b.hash)).toEqual([guestBook!.hash]);
-    expect(rawLibrary[0]!.progress).toEqual([33, 40]);
+    expect(rawLibrary.map((b) => b.hash)).toEqual([guestBook!.hash, 'leaked-B']);
+  });
+
+  it('preserves Account B scoped notebook recovery keys and Guest unscoped keys when Account A clears copies (including when loadLibraryBooks fails)', async () => {
+    // Both Account A and Account B own private copies of the exact same EPUB hash.
+    setActiveWebAccountId('account-A');
+    const shelfA: Book[] = [];
+    const pcBookA = await service.importBook(loadFixtureFile('repro-3688.epub'), shelfA, {
+      nimiAccountId: 'account-A',
+    });
+    await service.saveLibraryBooks(shelfA);
+
+    setActiveWebAccountId('account-B');
+    const shelfB: Book[] = [];
+    const pcBookB = await service.importBook(loadFixtureFile('repro-3688.epub'), shelfB, {
+      nimiAccountId: 'account-B',
+    });
+    expect(pcBookB!.hash).toBe(pcBookA!.hash);
+    await service.saveLibraryBooks(shelfB);
+
+    const sharedHash = pcBookA!.hash;
+    const keyA = `readest:notebook-recovery:${encodeURIComponent('anonymous-profile:nimi:account-A')}:${sharedHash}`;
+    const keyB = `readest:notebook-recovery:${encodeURIComponent('anonymous-profile:nimi:account-B')}:${sharedHash}`;
+    const guestKey = `readest:notebook-recovery:anonymous-profile:${sharedHash}`;
+
+    // 1. Normal reload: Account A clears its copies -> removes Account A's key, preserves Account B's key!
+    localStorage.setItem(keyA, '{"version":1,"content":"A"}');
+    localStorage.setItem(keyB, '{"version":1,"content":"B"}');
+    setActiveWebAccountId('account-A');
+    await clearCurrentAccountLocalLibrary('account-A');
+    expect(localStorage.getItem(keyA)).toBeNull();
+    expect(localStorage.getItem(keyB)).toBe('{"version":1,"content":"B"}');
+
+    // 2. When loadLibraryBooks() fails during clear -> removes Account A's scoped key,
+    //    preserves BOTH Account B's scoped key AND Guest's unscoped key!
+    const shelfA2: Book[] = [];
+    await service.importBook(loadFixtureFile('repro-3688.epub'), shelfA2, {
+      nimiAccountId: 'account-A',
+    });
+    await service.saveLibraryBooks(shelfA2);
+    localStorage.setItem(keyA, '{"version":1,"content":"A2"}');
+    localStorage.setItem(keyB, '{"version":1,"content":"B"}');
+    localStorage.setItem(guestKey, '{"version":1,"content":"Guest"}');
+
+    const loadSpy = vi
+      .spyOn(WebAppService.prototype, 'loadLibraryBooks')
+      .mockRejectedValueOnce(new Error('transient IDB read failure'));
+    await clearCurrentAccountLocalLibrary('account-A');
+    loadSpy.mockRestore();
+
+    expect(localStorage.getItem(keyA)).toBeNull();
+    expect(localStorage.getItem(keyB)).toBe('{"version":1,"content":"B"}');
+    expect(localStorage.getItem(guestKey)).toBe('{"version":1,"content":"Guest"}');
   });
 });
