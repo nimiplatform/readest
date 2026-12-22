@@ -20,8 +20,8 @@ export interface AttachReadestShellCallbacks {
 }
 
 export function readAdmittedWebView(shell: NimiShellElement) {
-  const { identity, pendingRevocation, webView } = shell.snapshot;
-  return !pendingRevocation && identity.status === 'signed-in' ? webView : null;
+  const { identity, revoked, view } = shell.snapshot;
+  return !revoked && identity.status === 'signed-in' ? view : null;
 }
 
 export function isReadestSessionRevoked(): boolean {
@@ -33,8 +33,8 @@ export function attachReadestShell(
   callbacks?: AttachReadestShellCallbacks,
 ) {
   activeShell = shell;
-  sessionRevoked = Boolean(shell.snapshot.pendingRevocation);
-  let current = shell.scope;
+  sessionRevoked = shell.snapshot.revoked;
+  let current = readAdmittedWebView(shell)?.scope ?? null;
   const release = () => {
     invalidateSlot('main');
     invalidateSlot('speech');
@@ -42,14 +42,10 @@ export function attachReadestShell(
     releaseTranslationMemory();
   };
   const sync = () => {
-    if (shell.snapshot.pendingRevocation) {
-      sessionRevoked = true;
-    }
-    const next = sessionRevoked || shell.snapshot.pendingRevocation ? null : shell.scope;
-    if (next && !shell.snapshot.pendingRevocation) {
-      sessionRevoked = false;
-    }
-    if (!readAdmittedWebView(shell) && !next) admission = undefined;
+    sessionRevoked = shell.snapshot.revoked;
+    const view = readAdmittedWebView(shell);
+    const next = view?.scope ?? null;
+    if (!view) admission = undefined;
     if (next === current) return;
     current = next;
     release();
@@ -69,7 +65,7 @@ export function attachReadestShell(
       }
       return;
     }
-    if (scope && !shell.snapshot.pendingRevocation) {
+    if (scope && !shell.snapshot.revoked) {
       sessionRevoked = false;
     }
     if (!retained && (reason === 'signed-out' || reason === 'session-changed')) {
@@ -80,7 +76,7 @@ export function attachReadestShell(
       callbacks?.onSessionCleared?.({ reason, retained: false });
       return;
     }
-    // Transient disconnects retain the admitted webView and cache namespace
+    // Transient disconnects retain the admitted view and cache namespace
     // while aborting in-flight slot requests.
     if (retained && scope === null) {
       if (current !== null) {
@@ -133,15 +129,15 @@ export function getReadestNimiScope(): NimiAppScope & { cacheNamespace: string }
   if (
     !shell ||
     sessionRevoked ||
-    shell.snapshot.pendingRevocation ||
+    shell.snapshot.revoked ||
     shell.snapshot.identity.status !== 'signed-in'
   )
     throw new Error('Connect Readest to Nimi Home to use AI.');
   const web = shell.bootstrap.carrier === 'hosted-web';
-  const scope = web ? readAdmittedWebView(shell)?.scope : shell.scope;
-  if (!scope) throw new Error('Connect Readest to Nimi Home to use AI.');
+  const view = shell.snapshot.view;
+  if (!view?.scope) throw new Error('Connect Readest to Nimi Home to use AI.');
+  const { scope, viewKey: key } = view;
   scope.signal.throwIfAborted();
-  const key = shell.snapshot.webView?.viewKey ?? shell.snapshot.identity.viewKey;
   if (admission?.key !== key) {
     const account = shell.snapshot.identity.user?.accountId;
     admission = { key, namespace: !web && account ? account : crypto.randomUUID() };

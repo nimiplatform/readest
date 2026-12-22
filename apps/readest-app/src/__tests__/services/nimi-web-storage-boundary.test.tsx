@@ -375,23 +375,23 @@ function loadFixtureFile(filename: string): File {
 
 function createMockShell(initial: {
   identity: Record<string, unknown>;
-  webView: {
+  view: {
     viewKey: string;
     scope: { signal: AbortSignal; viewKey: string; client?: unknown } | null;
   } | null;
-  pendingRevocation?: boolean;
+  revoked?: boolean;
 }) {
   const snapshot = {
     identity: initial.identity,
-    webView: initial.webView,
-    pendingRevocation: initial.pendingRevocation ?? false,
-    runtime: { status: initial.webView?.scope ? 'connected' : 'disconnected' },
+    view: initial.view,
+    revoked: initial.revoked ?? false,
+    runtime: { status: initial.view?.scope ? 'connected' : 'disconnected' },
     busy: 'none',
     issue: null,
   };
   const shell = Object.assign(new EventTarget(), {
     bootstrap: { carrier: 'hosted-web', accessMode: 'guest-preview', aiSlots: [] },
-    scope: initial.webView?.scope ?? null,
+    scope: initial.view?.scope ?? null,
     snapshot,
     openCenter: vi.fn(),
     requireRuntime: vi.fn(),
@@ -506,7 +506,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
     // 2. Mount NimiReaderSession as guest -> guest book loads cleanly.
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-out' },
-      webView: null,
+      view: null,
     });
     shellMocks.shell = shell;
 
@@ -529,7 +529,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
         viewKey: 'id-A',
         user: { accountId: 'account-A' },
       };
-      snapshot.webView = { viewKey: 'view-A', scope: scopeA };
+      snapshot.view = { viewKey: 'view-A', scope: scopeA };
       shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
     });
     await waitFor(() => expect(getActiveWebAccountId()).toBe('account-A'));
@@ -651,7 +651,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
       snapshot.identity = { status: 'signed-out' };
-      snapshot.webView = null;
+      snapshot.view = null;
       shell.dispatchEvent(
         new CustomEvent('nimi:scope-change', {
           detail: { scope: null, viewKey: null, retained: false, reason: 'signed-out' },
@@ -723,7 +723,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
         viewKey: 'id-A',
         user: { accountId: 'account-A' },
       };
-      snapshot.webView = { viewKey: 'view-A', scope: scopeA };
+      snapshot.view = { viewKey: 'view-A', scope: scopeA };
       shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
     });
     await waitFor(() => expect(screen.queryByTestId(`book-${pcBook!.hash}`)).not.toBeNull());
@@ -771,7 +771,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
     const scopeA = { signal: new AbortController().signal, viewKey: 'conn-A' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
-      webView: { viewKey: 'view-A', scope: scopeA },
+      view: { viewKey: 'view-A', scope: scopeA },
     });
     shellMocks.shell = shell;
 
@@ -823,7 +823,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
       snapshot.identity = { status: 'unavailable' };
-      snapshot.webView = null;
+      snapshot.view = null;
       shell.dispatchEvent(
         new CustomEvent('nimi:scope-change', {
           detail: { scope: null, viewKey: null, retained: false, reason: 'session-changed' },
@@ -855,7 +855,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
         viewKey: 'id-A',
         user: { accountId: 'account-A' },
       };
-      snapshot.webView = { viewKey: 'view-A', scope: scopeA };
+      snapshot.view = { viewKey: 'view-A', scope: scopeA };
       shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
     });
 
@@ -954,7 +954,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
     const scopeA = { signal: new AbortController().signal, viewKey: 'conn-A' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
-      webView: { viewKey: 'view-A', scope: scopeA },
+      view: { viewKey: 'view-A', scope: scopeA },
     });
     shellMocks.shell = shell;
 
@@ -1012,7 +1012,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
         viewKey: 'id-B',
         user: { accountId: 'account-B' },
       };
-      snapshot.webView = { viewKey: 'view-B', scope: scopeB };
+      snapshot.view = { viewKey: 'view-B', scope: scopeB };
       shell.dispatchEvent(
         new CustomEvent('nimi:scope-change', {
           detail: { scope: null, viewKey: null, retained: false, reason: 'session-changed' },
@@ -1075,8 +1075,8 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
 
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
-      snapshot.pendingRevocation = true;
-      snapshot.webView = null;
+      snapshot.revoked = true;
+      snapshot.view = null;
       shell.dispatchEvent(new CustomEvent('nimi:revoked', { detail: { reasonCode: 'REVOKED' } }));
     });
 
@@ -1589,7 +1589,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
     useLibraryStore.setState(useLibraryStore.getInitialState(), true);
     const { shell, snapshot } = createMockShell({
       identity: { status: 'checking' },
-      webView: null,
+      view: null,
     });
     shellMocks.shell = shell;
 
@@ -1609,7 +1609,7 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
         viewKey: 'id-B',
         user: { accountId: 'account-B' },
       };
-      snapshot.webView = { viewKey: 'view-B', scope: scopeB };
+      snapshot.view = { viewKey: 'view-B', scope: scopeB };
       shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
     });
 

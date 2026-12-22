@@ -116,11 +116,11 @@ const sampleBook: Book = {
 
 function createMockShell(initial: {
   identity: Record<string, unknown>;
-  webView: {
+  view: {
     viewKey: string;
     scope: { signal: AbortSignal; viewKey: string; client?: unknown } | null;
   } | null;
-  pendingRevocation?: boolean;
+  revoked?: boolean;
 }) {
   const openCenter = vi.fn();
   const requireRuntime = vi.fn(() => ({
@@ -132,15 +132,15 @@ function createMockShell(initial: {
   const setDeclaredSlots = vi.fn();
   const snapshot = {
     identity: initial.identity,
-    webView: initial.webView,
-    pendingRevocation: initial.pendingRevocation ?? false,
-    runtime: { status: initial.webView?.scope ? 'connected' : 'disconnected' },
+    view: initial.view,
+    revoked: initial.revoked ?? false,
+    runtime: { status: initial.view?.scope ? 'connected' : 'disconnected' },
     busy: 'none',
     issue: null,
   };
   const shell = Object.assign(new EventTarget(), {
     bootstrap: { carrier: 'hosted-web', accessMode: 'guest-preview', aiSlots: [] },
-    scope: initial.webView?.scope ?? null,
+    scope: initial.view?.scope ?? null,
     snapshot,
     openCenter,
     requireRuntime,
@@ -235,7 +235,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
   it('renders guest reader without blocking login and preserves reading position when login is cancelled', async () => {
     const { shell, openCenter, requireRuntime } = createMockShell({
       identity: { status: 'signed-out' },
-      webView: null,
+      view: null,
     });
     mocks.shell = shell;
 
@@ -264,7 +264,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
-      webView: { viewKey: 'view-A', scope },
+      view: { viewKey: 'view-A', scope },
     });
     mocks.shell = shell;
 
@@ -283,7 +283,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
 
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
-      snapshot.webView = { viewKey: 'view-A', scope: null };
+      snapshot.view = { viewKey: 'view-A', scope: null };
       shell.dispatchEvent(
         new CustomEvent('nimi:scope-change', {
           detail: {
@@ -306,7 +306,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
-      webView: { viewKey: 'view-A', scope },
+      view: { viewKey: 'view-A', scope },
     });
     mocks.shell = shell;
 
@@ -346,7 +346,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
       snapshot.identity = { status: 'signed-out' };
-      snapshot.webView = null;
+      snapshot.view = null;
       shell.dispatchEvent(
         new CustomEvent('nimi:scope-change', {
           detail: { scope: null, viewKey: null, retained: false, reason: 'signed-out' },
@@ -373,7 +373,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
-      webView: { viewKey: 'view-A', scope },
+      view: { viewKey: 'view-A', scope },
     });
     mocks.shell = shell;
     useLibraryStore.getState().setLibrary([{ ...sampleBook, nimiAccountId: 'account-A' }]);
@@ -391,7 +391,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
       snapshot.identity = { status: 'unavailable' };
-      snapshot.webView = null;
+      snapshot.view = null;
       // Match real <nimi-shell> order: scope-change ('session-changed', retained: false) BEFORE state-change.
       shell.dispatchEvent(
         new CustomEvent('nimi:scope-change', {
@@ -432,11 +432,11 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
   });
 
-  it('drops runtime slots and webView without wiping private library on non-retained PC disconnect while still signed-in as same account', async () => {
+  it('drops runtime slots and view without wiping private library on non-retained PC disconnect while still signed-in as same account', async () => {
     const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
-      webView: { viewKey: 'view-A', scope },
+      view: { viewKey: 'view-A', scope },
     });
     mocks.shell = shell;
     useLibraryStore.getState().setLibrary([{ ...sampleBook, nimiAccountId: 'account-A' }]);
@@ -454,7 +454,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
 
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
-      snapshot.webView = null;
+      snapshot.view = null;
       shell.dispatchEvent(
         new CustomEvent('nimi:scope-change', {
           detail: { scope: null, viewKey: null, retained: false, reason: 'session-changed' },
@@ -475,7 +475,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
-      webView: { viewKey: 'view-A', scope },
+      view: { viewKey: 'view-A', scope },
     });
     mocks.shell = shell;
 
@@ -491,7 +491,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
       snapshot.identity = { status: 'signed-out' };
-      snapshot.webView = null;
+      snapshot.view = null;
       shell.dispatchEvent(
         new CustomEvent('nimi:scope-change', {
           detail: { scope: null, viewKey: null, retained: false, reason: 'signed-out' },
@@ -517,7 +517,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     localStorage.setItem(WEB_NIMI_ACCOUNT_STORAGE_KEY, 'account-A');
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', user: { accountId: 'account-B' } },
-      webView: null,
+      view: null,
     });
     mocks.shell = shell;
     let rejectClear!: (reason: Error) => void;
@@ -561,7 +561,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     const scopeB = { signal: new AbortController().signal, viewKey: 'conn-B' };
     const { shell } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-B', user: { accountId: 'account-B' } },
-      webView: { viewKey: 'view-B', scope: scopeB },
+      view: { viewKey: 'view-B', scope: scopeB },
     });
     mocks.shell = shell;
 
@@ -580,11 +580,40 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     expect(mocks.activeWebAccountId).toBe('account-B');
   });
 
+  it('isolates a revoked account on first mount and restores only the guest reader on sign-out', async () => {
+    const { shell, snapshot } = createMockShell({
+      identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
+      view: null,
+      revoked: true,
+    });
+    mocks.shell = shell;
+    localStorage.setItem(WEB_NIMI_ACCOUNT_STORAGE_KEY, 'account-A');
+    render(
+      <NimiReaderSession>
+        <StatefulReaderProbe />
+      </NimiReaderSession>,
+    );
+    await waitFor(() => expect(mocks.clearAllAi).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId('reading-page')).toBeNull();
+    expect(mocks.activeWebAccountId).toBeNull();
+    expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
+
+    // Signing out after revocation has no live scope left to change.
+    act(() => {
+      snapshot.revoked = false;
+      snapshot.identity = { status: 'signed-out' };
+      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
+    });
+    expect((await screen.findByTestId('reading-page')).textContent).toBe('Page 1');
+    expect(mocks.activeWebAccountId).toBeNull();
+    expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
+  });
+
   it('hides workspace immediately and clears session caches on revocation without deleting persisted account files', async () => {
     const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
-      webView: { viewKey: 'view-A', scope },
+      view: { viewKey: 'view-A', scope },
     });
     mocks.shell = shell;
     useLibraryStore.getState().setLibrary([sampleBook]);
@@ -599,8 +628,8 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
 
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
-      snapshot.pendingRevocation = true;
-      snapshot.webView = null;
+      snapshot.revoked = true;
+      snapshot.view = null;
       shell.dispatchEvent(new CustomEvent('nimi:revoked', { detail: { reasonCode: 'REVOKED' } }));
     });
 
@@ -754,7 +783,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     const scopeA = { signal: new AbortController().signal, viewKey: 'conn-A' };
     const { shell, snapshot } = createMockShell({
       identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
-      webView: { viewKey: 'view-A', scope: scopeA },
+      view: { viewKey: 'view-A', scope: scopeA },
     });
     mocks.shell = shell;
 
@@ -799,7 +828,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     act(() => {
       (shell as unknown as { scope: null }).scope = null;
       snapshot.identity = { status: 'signed-out' };
-      snapshot.webView = null;
+      snapshot.view = null;
       shell.dispatchEvent(
         new CustomEvent('nimi:scope-change', {
           detail: { scope: null, viewKey: null, retained: false, reason: 'signed-out' },
@@ -818,7 +847,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
         viewKey: 'id-B',
         user: { accountId: 'account-B' },
       };
-      snapshot.webView = { viewKey: 'view-B', scope: scopeB };
+      snapshot.view = { viewKey: 'view-B', scope: scopeB };
       shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
     });
 

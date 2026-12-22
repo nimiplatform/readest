@@ -2,9 +2,9 @@
 
 import { createContext, useContext } from 'react';
 import { create } from 'zustand';
-import type { NimiAppWebView } from '@nimiplatform/app-shell';
+import type { NimiAppView } from '@nimiplatform/app-shell';
 
-export const ReadestWebViewContext = createContext<NimiAppWebView | undefined>(undefined);
+export const ReadestWebViewContext = createContext<NimiAppView | undefined>(undefined);
 export const ReadestWebAccountContext = createContext<string | null>(null);
 
 export function useReadestWebView() {

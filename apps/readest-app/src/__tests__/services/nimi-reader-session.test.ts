@@ -14,15 +14,15 @@ it('retains the admitted web view while reconnecting and hides it immediately on
   const view = { viewKey: 'view-A', scope: null };
   const snapshot = {
     identity: { status: 'signed-in' },
-    webView: view,
-    pendingRevocation: false,
+    view,
+    revoked: false,
     runtime: { status: 'recovering' },
   };
   const shell = Object.assign(new EventTarget(), { snapshot }) as unknown as NimiShellElement;
   expect(readAdmittedWebView(shell)).toBe(view);
-  snapshot.pendingRevocation = true;
+  snapshot.revoked = true;
   expect(readAdmittedWebView(shell)).toBeNull();
-  snapshot.pendingRevocation = false;
+  snapshot.revoked = false;
   snapshot.identity.status = 'signed-out';
   expect(readAdmittedWebView(shell)).toBeNull();
 });
@@ -30,7 +30,7 @@ it('retains the admitted web view while reconnecting and hides it immediately on
 it('interrupts only work using the changed slot and releases all subscriptions on detach', () => {
   const shell = Object.assign(new EventTarget(), {
     scope: null,
-    snapshot: { identity: { status: 'signed-out' }, webView: null },
+    snapshot: { identity: { status: 'signed-out' }, view: null, revoked: false },
   }) as unknown as NimiShellElement;
   const detach = attachReadestShell(shell);
   const original = slotSignal('main');
@@ -55,8 +55,8 @@ it('isolates Web caches by admission while keeping the same namespace on reconne
   const scope = { signal: new AbortController().signal, viewKey: 'first-connection' };
   const snapshot = {
     identity: { status: 'signed-in', viewKey: 'user-A' },
-    webView: { viewKey: 'admission-A', scope },
-    pendingRevocation: false,
+    view: { viewKey: 'admission-A', scope },
+    revoked: false,
   };
   const shell = Object.assign(new EventTarget(), {
     bootstrap: { carrier: 'hosted-web' },
@@ -66,11 +66,11 @@ it('isolates Web caches by admission while keeping the same namespace on reconne
   const detach = attachReadestShell(shell);
   try {
     const initial = getReadestNimiScope().cacheNamespace;
-    snapshot.webView.scope = { ...scope, viewKey: 'second-connection' };
+    snapshot.view.scope = { ...scope, viewKey: 'second-connection' };
     expect(getReadestNimiScope().cacheNamespace).toBe(initial);
-    snapshot.webView.viewKey = 'admission-B';
+    snapshot.view.viewKey = 'admission-B';
     expect(getReadestNimiScope().cacheNamespace).not.toBe(initial);
-    snapshot.pendingRevocation = true;
+    snapshot.revoked = true;
     expect(() => getReadestNimiScope()).toThrow('Connect Readest');
   } finally {
     detach();
@@ -82,12 +82,12 @@ it('preserves admission on transient-disconnect (retained: true) and clears on s
   const scope = { signal: scopeController.signal, viewKey: 'conn-1' };
   const snapshot: {
     identity: { status: string; viewKey?: string; user?: { accountId: string } };
-    webView: { viewKey: string; scope: typeof scope | null } | null;
-    pendingRevocation: boolean;
+    view: { viewKey: string; scope: typeof scope | null } | null;
+    revoked: boolean;
   } = {
     identity: { status: 'signed-in', viewKey: 'user-A', user: { accountId: 'acc-A' } },
-    webView: { viewKey: 'admission-A', scope },
-    pendingRevocation: false,
+    view: { viewKey: 'admission-A', scope },
+    revoked: false,
   };
   const onSessionCleared = vi.fn();
   const onRevoked = vi.fn();
@@ -110,7 +110,7 @@ it('preserves admission on transient-disconnect (retained: true) and clears on s
 
     // Transient disconnect retains admission & does not clear private state, but aborts in-flight RPCs.
     (shell as unknown as { scope: null }).scope = null;
-    snapshot.webView = { viewKey: 'admission-A', scope: null };
+    snapshot.view = { viewKey: 'admission-A', scope: null };
     shell.dispatchEvent(
       new CustomEvent('nimi:scope-change', {
         detail: {
@@ -127,7 +127,7 @@ it('preserves admission on transient-disconnect (retained: true) and clears on s
     // Reconnect under same admission keeps namespace.
     const reconnectedScope = { signal: new AbortController().signal, viewKey: 'conn-2' };
     (shell as unknown as { scope: typeof reconnectedScope }).scope = reconnectedScope;
-    snapshot.webView = { viewKey: 'admission-A', scope: reconnectedScope };
+    snapshot.view = { viewKey: 'admission-A', scope: reconnectedScope };
     shell.dispatchEvent(
       new CustomEvent('nimi:scope-change', {
         detail: {
@@ -141,6 +141,8 @@ it('preserves admission on transient-disconnect (retained: true) and clears on s
     expect(getReadestNimiScope().cacheNamespace).toBe(initialNamespace);
 
     // Revocation fires callbacks once (even when both nimi:revoked and nimi:scope-change fire) and blocks scope.
+    snapshot.revoked = true;
+    snapshot.view = null;
     shell.dispatchEvent(new CustomEvent('nimi:revoked', { detail: { reasonCode: 'REVOKED' } }));
     shell.dispatchEvent(
       new CustomEvent('nimi:scope-change', {
@@ -154,8 +156,9 @@ it('preserves admission on transient-disconnect (retained: true) and clears on s
     expect(() => getReadestNimiScope()).toThrow('Connect Readest');
 
     // Signed-out clears session cleanly.
+    snapshot.revoked = false;
     snapshot.identity = { status: 'signed-out' };
-    snapshot.webView = null;
+    snapshot.view = null;
     shell.dispatchEvent(
       new CustomEvent('nimi:scope-change', {
         detail: { scope: null, viewKey: null, retained: false, reason: 'signed-out' },
@@ -179,7 +182,7 @@ it('delegates requireReadestNimiRuntime to the active shell requireRuntime', asy
   const requireRuntime = vi.fn(() => expected);
   const shell = Object.assign(new EventTarget(), {
     scope: null,
-    snapshot: { identity: { status: 'signed-out' }, webView: null, pendingRevocation: false },
+    snapshot: { identity: { status: 'signed-out' }, view: null, revoked: false },
     requireRuntime,
   }) as unknown as NimiShellElement;
   const detach = attachReadestShell(shell);

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import type { NimiAppWebView, NimiShellElement } from '@nimiplatform/app-shell';
+import type { NimiAppView, NimiShellElement } from '@nimiplatform/app-shell';
 import { NimiThemeProvider, TooltipProvider } from '@nimiplatform/kit/ui';
 import { NimiAppChrome } from '@nimiplatform/kit/ui/app-chrome';
 import { attachReadestShell, readAdmittedWebView } from '@/services/nimi/session';
@@ -26,7 +26,7 @@ function readShellAccountKey(shell: NimiShellElement): string | undefined {
 }
 
 export default function NimiReaderSession({ children }: { children: ReactNode }) {
-  const [webView, setWebView] = useState<NimiAppWebView | null>(null);
+  const [webView, setWebView] = useState<NimiAppView | null>(null);
   const [activeWebAccountId, setActiveWebAccountState] = useState<string | null>(null);
   const [activeShell, setActiveShell] = useState<NimiShellElement>();
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
@@ -117,12 +117,12 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
 
       const sync = () => {
         const view = readAdmittedWebView(shell);
-        const { identity, pendingRevocation } = shell.snapshot;
+        const { identity, revoked } = shell.snapshot;
         const accountKey = readShellAccountKey(shell);
 
-        if (pendingRevocation) {
+        setRevokedLock(revoked);
+        if (revoked) {
           suspendedUnavailable = false;
-          setRevokedLock(true);
           setWebView(null);
           const hadPrivate =
             Boolean(previousAccountKey) ||
@@ -152,9 +152,6 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
 
           if (identity.status === 'signed-in' && accountKey) {
             suspendedUnavailable = false;
-            if (view?.scope || shell.scope) {
-              setRevokedLock(false);
-            }
             const switchedAccount =
               (storedAccount !== null && storedAccount !== accountKey) ||
               (previousAccountKey !== undefined && previousAccountKey !== accountKey);
@@ -228,8 +225,8 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
       detachShell = attachReadestShell(shell, {
         onSessionCleared({ reason, retained }) {
           if (retained) return;
-          const { identity, pendingRevocation } = shell.snapshot;
-          const isRevoked = reason === 'revoked' || pendingRevocation;
+          const { identity, revoked } = shell.snapshot;
+          const isRevoked = reason === 'revoked' || revoked;
           const isSignedOut = reason === 'signed-out' || identity.status === 'signed-out';
 
           if (isRevoked || isSignedOut) {
@@ -362,12 +359,7 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
         </div>
       );
     }
-    if (
-      revokedLock ||
-      activeShell.snapshot.pendingRevocation ||
-      awaitingIdentity ||
-      clearingPrivateState
-    ) {
+    if (revokedLock || activeShell.snapshot.revoked || awaitingIdentity || clearingPrivateState) {
       return null;
     }
     return (
