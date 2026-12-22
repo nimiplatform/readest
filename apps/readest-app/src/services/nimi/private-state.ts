@@ -13,7 +13,7 @@ import {
   getActiveWebAccountId,
   setActiveWebAccountId,
 } from '@/services/webAppService';
-import { useAIChatStore } from '@/store/aiChatStore';
+import { resetAIChatStore } from '@/store/aiChatStore';
 import {
   flushPendingDeviceLibrarySave,
   flushPendingSessionLibrarySave,
@@ -143,7 +143,7 @@ export async function clearPrivateReadestState(options: {
   releaseContextDictionaryMemory();
   aiStore.clearMemoryCaches();
   clearCompletedSearchSnapshot();
-  useAIChatStore.setState(useAIChatStore.getInitialState(), true);
+  resetAIChatStore();
 
   if (!web) return;
 
@@ -188,6 +188,8 @@ export async function clearPrivateReadestState(options: {
 
     await clearSessionCaches();
     if (clearStateSequence === sequence && getActiveWebAccountId() === null) {
+      // Invalidate lookups started while the old workspace was detaching.
+      resetAIChatStore();
       clearStoredWebAccountId();
     }
   };
@@ -235,7 +237,7 @@ export async function clearCurrentAccountLocalLibrary(accountId: string): Promis
   clearCompletedSearchSnapshot();
   clearLibrarySearchHistory('text');
   clearLibrarySearchHistory('books');
-  useAIChatStore.setState(useAIChatStore.getInitialState(), true);
+  resetAIChatStore();
   useBookDataStore.setState({ booksData: {} });
   useReaderStore.setState(useReaderStore.getInitialState(), true);
   useReaderProgressStore.setState({ progresses: {}, previews: {} });

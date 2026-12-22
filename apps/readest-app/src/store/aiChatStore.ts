@@ -22,6 +22,15 @@ function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+// The same book can be opened again after sign-out or a local history clear.
+// Its hash cannot tell an earlier request from one in the new session.
+let chatSession = 0;
+
+export function resetAIChatStore() {
+  chatSession++;
+  useAIChatStore.setState(useAIChatStore.getInitialState(), true);
+}
+
 export const useAIChatStore = create<AIChatState>((set, get) => ({
   activeConversationId: null,
   conversations: [],
@@ -33,15 +42,18 @@ export const useAIChatStore = create<AIChatState>((set, get) => ({
     if (get().currentBookHash === bookHash && get().conversations.length > 0) {
       return;
     }
+    const session = chatSession;
     set({ isLoadingHistory: true });
     try {
       const conversations = await aiStore.getConversations(bookHash);
+      if (session !== chatSession) return;
       set({
         conversations,
         currentBookHash: bookHash,
         isLoadingHistory: false,
       });
     } catch {
+      if (session !== chatSession) return;
       set({ isLoadingHistory: false });
     }
   },
@@ -51,20 +63,24 @@ export const useAIChatStore = create<AIChatState>((set, get) => ({
       set({ activeConversationId: null, messages: [] });
       return;
     }
+    const session = chatSession;
     set({ isLoadingHistory: true });
     try {
       const messages = await aiStore.getMessages(id);
+      if (session !== chatSession) return;
       set({
         activeConversationId: id,
         messages,
         isLoadingHistory: false,
       });
     } catch {
+      if (session !== chatSession) return;
       set({ activeConversationId: id, messages: [], isLoadingHistory: false });
     }
   },
 
   createConversation: async (bookHash: string, title: string) => {
+    const session = chatSession;
     const id = generateId();
     const now = Date.now();
     const conversation: AIConversation = {
@@ -75,7 +91,9 @@ export const useAIChatStore = create<AIChatState>((set, get) => ({
       updatedAt: now,
     };
     await aiStore.saveConversation(conversation);
+    if (session !== chatSession) return id;
     const conversations = await aiStore.getConversations(bookHash);
+    if (session !== chatSession) return id;
     set({
       conversations,
       activeConversationId: id,
@@ -86,6 +104,7 @@ export const useAIChatStore = create<AIChatState>((set, get) => ({
   },
 
   addMessage: async (message: Omit<AIMessage, 'id' | 'createdAt'>) => {
+    const session = chatSession;
     const id = generateId();
     const fullMessage: AIMessage = {
       ...message,
@@ -93,6 +112,7 @@ export const useAIChatStore = create<AIChatState>((set, get) => ({
       createdAt: Date.now(),
     };
     await aiStore.saveMessage(fullMessage);
+    if (session !== chatSession) return;
 
     // update conversation updatedAt
     const { activeConversationId, currentBookHash } = get();
@@ -102,6 +122,7 @@ export const useAIChatStore = create<AIChatState>((set, get) => ({
       if (conv) {
         conv.updatedAt = Date.now();
         await aiStore.saveConversation(conv);
+        if (session !== chatSession) return;
       }
     }
 
@@ -111,11 +132,13 @@ export const useAIChatStore = create<AIChatState>((set, get) => ({
   },
 
   deleteConversation: async (id: string) => {
+    const session = chatSession;
     const { currentBookHash, activeConversationId } = get();
     await aiStore.deleteConversation(id);
 
-    if (currentBookHash) {
+    if (session === chatSession && currentBookHash) {
       const conversations = await aiStore.getConversations(currentBookHash);
+      if (session !== chatSession) return;
       set({
         conversations,
         ...(activeConversationId === id ? { activeConversationId: null, messages: [] } : {}),
@@ -124,11 +147,13 @@ export const useAIChatStore = create<AIChatState>((set, get) => ({
   },
 
   renameConversation: async (id: string, title: string) => {
+    const session = chatSession;
     const { currentBookHash } = get();
     await aiStore.updateConversationTitle(id, title);
 
-    if (currentBookHash) {
+    if (session === chatSession && currentBookHash) {
       const conversations = await aiStore.getConversations(currentBookHash);
+      if (session !== chatSession) return;
       set({ conversations });
     }
   },

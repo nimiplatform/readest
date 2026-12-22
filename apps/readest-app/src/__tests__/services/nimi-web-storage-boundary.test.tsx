@@ -1176,6 +1176,90 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
     expect(await getFromCache('passage', 'en', 'zh', 'custom:nimi')).toBeNull();
   });
 
+  it.each([
+    'during cleanup',
+    'after switching',
+  ])('discards chat history returned %s for the same book', async (timing) => {
+    setActiveWebAccountId('account-A');
+    await aiStore.saveConversation({
+      id: 'chat-A',
+      bookHash: 'shared',
+      title: 'Private chat',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await aiStore.saveMessage({
+      id: 'message-A',
+      conversationId: 'chat-A',
+      role: 'user',
+      content: 'Private message',
+      createdAt: 1,
+    });
+    const gate = Promise.withResolvers<void>();
+    const getConversations = aiStore.getConversations.bind(aiStore);
+    const getMessages = aiStore.getMessages.bind(aiStore);
+    const conversations = vi
+      .spyOn(aiStore, 'getConversations')
+      .mockImplementationOnce(async (hash) => {
+        const data = await getConversations(hash);
+        await gate.promise;
+        return data;
+      });
+    const messages = vi.spyOn(aiStore, 'getMessages').mockImplementationOnce(async (id) => {
+      const data = await getMessages(id);
+      await gate.promise;
+      return data;
+    });
+    const chat = useAIChatStore.getState();
+    const reads = Promise.all([
+      chat.loadConversations('shared'),
+      chat.setActiveConversation('chat-A'),
+    ]);
+    const clearing = clearPrivateReadestState({ web: true, persistedScope: 'caches-only' });
+    if (timing === 'during cleanup') gate.resolve();
+    await clearing;
+    setActiveWebAccountId('account-B');
+    gate.resolve();
+    await reads;
+    conversations.mockRestore();
+    messages.mockRestore();
+    expect(await aiStore.getConversations('shared')).toEqual([]);
+    expect(await aiStore.getMessages('chat-A')).toEqual([]);
+    await useAIChatStore.getState().loadConversations('shared');
+    expect(useAIChatStore.getState()).toMatchObject({
+      conversations: [],
+      messages: [],
+      activeConversationId: null,
+      isLoadingHistory: false,
+    });
+  });
+
+  it('keeps the new chat intact when old message loads fail or saves finish after an explicit clear', async () => {
+    setActiveWebAccountId('account-A');
+    const chat = useAIChatStore.getState();
+    const id = await chat.createConversation('shared', 'Old chat');
+    const load = Promise.withResolvers<never>();
+    const save = Promise.withResolvers<void>();
+    const reads = vi.spyOn(aiStore, 'getMessages').mockReturnValueOnce(load.promise);
+    const writes = vi.spyOn(aiStore, 'saveMessage').mockReturnValueOnce(save.promise);
+    const pending = Promise.all([
+      chat.setActiveConversation(id),
+      chat.addMessage({ conversationId: id, role: 'user', content: 'Old message' }),
+    ]);
+    await clearCurrentAccountLocalLibrary('account-A');
+    const newId = await useAIChatStore.getState().createConversation('shared', 'New chat');
+    load.reject(new Error('Old request aborted'));
+    save.resolve();
+    await pending;
+    reads.mockRestore();
+    writes.mockRestore();
+    expect(useAIChatStore.getState()).toMatchObject({
+      conversations: [{ id: newId, title: 'New chat' }],
+      messages: [],
+      activeConversationId: newId,
+    });
+  });
+
   it('preserves both shelves and their annotations on a device re-import behind a private copy', async () => {
     const settings = await service.loadSettings();
     const file = loadFixtureFile('repro-3688.epub');
