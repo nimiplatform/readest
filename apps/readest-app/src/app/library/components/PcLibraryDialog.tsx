@@ -4,7 +4,12 @@ import { useEffect, useRef, useState } from 'react';
 import Dialog from '@/components/Dialog';
 import { useTranslation } from '@/hooks/useTranslation';
 import { clearCurrentAccountLocalLibrary } from '@/services/nimi/private-state';
-import { useReadestWebAccountId, useReadestWebView } from '@/services/nimi/web-view';
+import {
+  runPcLibraryOperation,
+  usePcLibraryOperation,
+  useReadestWebAccountId,
+  useReadestWebView,
+} from '@/services/nimi/web-view';
 import { getActiveWebAccountId } from '@/services/webAppService';
 import {
   getPcBooks,
@@ -32,7 +37,8 @@ export default function PcLibraryDialog({
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [confirmClearLocal, setConfirmClearLocal] = useState(false);
-  const [clearingLocal, setClearingLocal] = useState(false);
+  const pcOperation = usePcLibraryOperation();
+  const clearingLocal = pcOperation === 'clear';
   const [clearStatus, setClearStatus] = useState('');
   useEffect(() => {
     setTargets([]);
@@ -96,7 +102,7 @@ export default function PcLibraryDialog({
     const current = new AbortController();
     transfer.current = current;
     const signal = AbortSignal.any([scope.signal, current.signal]);
-    setBusy(true);
+    setClearStatus('');
     setError('');
     try {
       const file = await readPcBook({ ...scope, signal }, selected, book);
@@ -106,13 +112,11 @@ export default function PcLibraryDialog({
     } catch (error) {
       if (!current.signal.aborted && !scope.signal.aborted) {
         setError(String(error));
-        setBusy(false);
       }
     }
   };
   const handleConfirmClearLocal = async () => {
-    if (!activeAccountId || clearingLocal) return;
-    setClearingLocal(true);
+    if (!activeAccountId) return;
     setError('');
     setClearStatus('');
     try {
@@ -121,8 +125,6 @@ export default function PcLibraryDialog({
       setClearStatus(_("Cleared this account's copies from this browser."));
     } catch (clearError) {
       setError(clearError instanceof Error ? clearError.message : String(clearError));
-    } finally {
-      setClearingLocal(false);
     }
   };
   return (
@@ -137,7 +139,7 @@ export default function PcLibraryDialog({
             className='select eink-bordered'
             aria-label={_('PC library')}
             value={selected}
-            disabled={busy || clearingLocal}
+            disabled={busy || !!pcOperation}
             onChange={(event) => choose(event.target.value)}
           >
             <option value=''>{_('Choose a library')}</option>
@@ -149,6 +151,7 @@ export default function PcLibraryDialog({
           </select>
         )}
         {busy && <p role='status'>{_('Loading…')}</p>}
+        {pcOperation === 'import' && <p role='status'>{_('Importing…')}</p>}
         {error && <p role='alert'>{error}</p>}
         {!busy && !error && !targets.length && (
           <p>
@@ -165,8 +168,8 @@ export default function PcLibraryDialog({
             <li key={book.hash}>
               <button
                 className='btn btn-ghost w-full justify-start'
-                disabled={busy || clearingLocal}
-                onClick={() => void importBook(book)}
+                disabled={busy || !!pcOperation || confirmClearLocal}
+                onClick={() => void runPcLibraryOperation('import', () => importBook(book))}
               >
                 {book.title}
               </button>
@@ -196,8 +199,8 @@ export default function PcLibraryDialog({
                     <button
                       type='button'
                       className='btn btn-error btn-sm'
-                      disabled={clearingLocal}
-                      onClick={() => void handleConfirmClearLocal()}
+                      disabled={!!pcOperation}
+                      onClick={() => void runPcLibraryOperation('clear', handleConfirmClearLocal)}
                     >
                       {clearingLocal ? _('Clearing…') : _('Confirm Clear')}
                     </button>
@@ -207,7 +210,7 @@ export default function PcLibraryDialog({
                 <button
                   type='button'
                   className='btn btn-ghost btn-sm eink-bordered text-error w-full justify-start'
-                  disabled={clearingLocal}
+                  disabled={!!pcOperation}
                   onClick={() => {
                     setClearStatus('');
                     setConfirmClearLocal(true);

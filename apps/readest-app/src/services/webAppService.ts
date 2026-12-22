@@ -1016,6 +1016,15 @@ export class WebAppService extends BaseAppService {
           }
         },
         onDeviceCopyPersisted: async (deviceBook) => {
+          // A private row can hide a live device row with its own reading state.
+          const shelf = await safeLoadJSON<Book[]>(importFs, getLibraryFilename(), 'Books', []);
+          if (
+            shelf.some(
+              (book) => !book.nimiAccountId && !book.deletedAt && book.hash === deviceBook.hash,
+            )
+          ) {
+            return;
+          }
           await super.saveLibraryBooks([deviceBook]);
         },
       });

@@ -214,6 +214,9 @@ export async function ingestFile(
     nimiAccountId: opts.nimiAccountId,
   });
   if (!book) return null;
+  // A local import can return the private row still visible on the shelf.
+  // Its grouping, tags and upload policy do not belong to the device import.
+  if (book.nimiAccountId && !opts.nimiAccountId) return book;
 
   // Tri-state: undefined leaves whatever group the existing
   // (deduped) book already had untouched; an explicit string —

@@ -55,7 +55,7 @@ class AIStore {
       tx.objectStore(CONVERSATIONS_STORE).clear();
       tx.objectStore(MESSAGES_STORE).clear();
       tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      tx.onabort = tx.onerror = () => reject(tx.error);
     });
   }
 

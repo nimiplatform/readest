@@ -265,7 +265,10 @@ export interface CacheFilterOptions {
   maxAge?: number;
 }
 
-export const clearCache = async (filter?: CacheFilterOptions): Promise<number> => {
+export const clearCache = async (
+  filter?: CacheFilterOptions,
+  { requirePersistence = false } = {},
+): Promise<number> => {
   let deletedCount = 0;
 
   if (!filter) {
@@ -337,18 +340,20 @@ export const clearCache = async (filter?: CacheFilterOptions): Promise<number> =
       };
     }
 
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       transaction.oncomplete = () => {
         db.close();
         resolve(deletedCount);
       };
 
-      transaction.onerror = () => {
+      transaction.onabort = transaction.onerror = () => {
         db.close();
-        resolve(deletedCount);
+        if (requirePersistence) reject(transaction.error);
+        else resolve(deletedCount);
       };
     });
   } catch (error) {
+    if (requirePersistence) throw error;
     console.error('Error clearing IndexedDB cache:', error);
     return deletedCount;
   }

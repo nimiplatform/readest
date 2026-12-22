@@ -103,6 +103,20 @@ function clearPrivateNotebookRecovery(
   }
 }
 
+async function clearSessionCaches(): Promise<void> {
+  // Both transactions must finish before another account can use the same stores.
+  const results = await Promise.allSettled([
+    aiStore.clearAll(),
+    clearTranslationCache(undefined, { requirePersistence: true }),
+  ]);
+  // Earlier reads may have repopulated memory while the transactions were pending.
+  aiStore.clearMemoryCaches();
+  releaseTranslationMemory();
+  for (const result of results) {
+    if (result.status === 'rejected') throw result.reason;
+  }
+}
+
 /**
  * Stops active access to account-private browser storage and clears volatile /
  * AI / translation / search session caches on sign-out, account switch,
@@ -172,16 +186,8 @@ export async function clearPrivateReadestState(options: {
       return;
     }
 
-    const [aiResult, translationResult] = await Promise.allSettled([
-      aiStore.clearAll(),
-      clearTranslationCache(),
-    ]);
-    if (
-      clearStateSequence === sequence &&
-      getActiveWebAccountId() === null &&
-      aiResult.status === 'fulfilled' &&
-      translationResult.status === 'fulfilled'
-    ) {
+    await clearSessionCaches();
+    if (clearStateSequence === sequence && getActiveWebAccountId() === null) {
       clearStoredWebAccountId();
     }
   };
@@ -208,23 +214,24 @@ export async function clearPrivateReadestState(options: {
  */
 export async function clearCurrentAccountLocalLibrary(accountId: string): Promise<string[]> {
   const normalized = accountId.trim();
-  if (!normalized || getActiveWebAccountId() !== normalized) {
-    throw new Error('Sign in with this account before clearing its copies on this device.');
-  }
+  const assertCurrentAccount = () => {
+    if (!normalized || getActiveWebAccountId() !== normalized) {
+      throw new Error('Sign in with this account before clearing its copies on this device.');
+    }
+  };
+  assertCurrentAccount();
 
   cancelPendingWebAccountLibraryHydration();
   const flushDeviceTask = flushPendingDeviceLibrarySave();
 
   if (flushDeviceTask) {
     await flushDeviceTask;
+    assertCurrentAccount();
   }
-  if (getActiveWebAccountId() !== normalized) {
-    throw new Error('Sign in with this account before clearing its copies on this device.');
-  }
+  await clearSessionCaches();
+  assertCurrentAccount();
 
-  releaseTranslationMemory();
   releaseContextDictionaryMemory();
-  aiStore.clearMemoryCaches();
   clearCompletedSearchSnapshot();
   clearLibrarySearchHistory('text');
   clearLibrarySearchHistory('books');
@@ -234,11 +241,7 @@ export async function clearCurrentAccountLocalLibrary(accountId: string): Promis
   useReaderProgressStore.setState({ progresses: {}, previews: {} });
   useNotebookDocumentStore.getState().reset();
 
-  const [removedHashes] = await Promise.all([
-    clearWebPrivateLibraryFiles({ onlyAccountId: normalized }),
-    aiStore.clearAll(),
-    clearTranslationCache(),
-  ]);
+  const removedHashes = await clearWebPrivateLibraryFiles({ onlyAccountId: normalized });
 
   let survivingDeviceHashes = new Set<string>();
   let reloadSucceeded = false;

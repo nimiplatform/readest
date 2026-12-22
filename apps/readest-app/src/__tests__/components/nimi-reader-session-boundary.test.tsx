@@ -7,6 +7,7 @@ import type { NimiShellElement } from '@nimiplatform/app-shell';
 const mocks = vi.hoisted(() => ({
   shell: null as NimiShellElement | null,
   activeWebAccountId: null as string | null,
+  ask: vi.fn(async () => true),
   clearWebPrivateLibraryFiles: vi.fn(async () => [] as string[]),
   flushDetachedWebPrivateLibraryBooks: vi.fn(async (): Promise<void> => {}),
   clearAllAi: vi.fn(async () => undefined),
@@ -67,16 +68,21 @@ vi.mock('@/context/EnvContext', () => ({
         saveLibraryBooks: vi.fn(async () => undefined),
       }),
     },
-    appService: null,
+    appService: { ask: mocks.ask },
   }),
 }));
 
 vi.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ user: null }),
 }));
+vi.mock('@/hooks/useAppRouter', () => ({ useAppRouter: () => ({}) }));
+vi.mock('@/hooks/useUserActions', () => ({ useUserActions: () => ({}) }));
+vi.mock('@/hooks/useCloudSyncStatus', () => ({ useCloudSyncStatus: () => ({ providers: [] }) }));
+vi.mock('@/hooks/useTransferQueue', () => ({ useTransferQueue: () => ({ stats: {} }) }));
 
 import NimiReaderSession from '@/components/NimiReaderSession';
 import PcLibraryDialog from '@/app/library/components/PcLibraryDialog';
+import SettingsMenu from '@/app/library/components/SettingsMenu';
 import { useNotebookDocumentCoordinator } from '@/app/reader/hooks/useNotebookDocumentCoordinator';
 import { getNotebookRecoveryKey } from '@/app/reader/utils/notebookRecovery';
 import {
@@ -90,7 +96,8 @@ import {
 import { slotSignal } from '@/services/nimi/slots';
 import { WEB_NIMI_ACCOUNT_STORAGE_KEY } from '@/services/nimi/private-state';
 import { requireReadestNimiRuntime } from '@/services/nimi/session';
-import { ReadestWebViewContext } from '@/services/nimi/web-view';
+import { ReadestWebAccountContext, ReadestWebViewContext } from '@/services/nimi/web-view';
+import { LIBRARY_INTEGRATION } from '@/services/nimi/library-integration';
 import { useAIChatStore } from '@/store/aiChatStore';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useLibraryStore } from '@/store/libraryStore';
@@ -160,11 +167,52 @@ function StatefulReaderProbe() {
   );
 }
 
+function pcLibrary(onImport: (file: File) => Promise<void>) {
+  const scope = {
+    signal: new AbortController().signal,
+    client: {
+      integration: {
+        listCatalog: async () => [
+          {
+            targetRef: 'target-1',
+            integrationId: LIBRARY_INTEGRATION,
+            displayName: 'PC',
+            available: true,
+            permittedOperations: ['library.books.list', 'library.book.read'],
+          },
+        ],
+        invoke: async ({ operation }: { operation: string }) => ({
+          status: 'completed',
+          resultJson: JSON.stringify(
+            operation === 'library.books.list'
+              ? [{ hash: 'book', title: 'Read from PC', filename: 'book.epub' }]
+              : { data: 'YQ==', eof: true },
+          ),
+        }),
+      },
+    },
+  };
+  return (
+    <ReadestWebViewContext.Provider value={{ viewKey: 'view-A', scope } as never}>
+      <PcLibraryDialog onClose={vi.fn()} onImport={onImport} />
+    </ReadestWebViewContext.Provider>
+  );
+}
+
+function accountSettings() {
+  return (
+    <ReadestWebAccountContext.Provider value='account-A'>
+      <SettingsMenu onPullLibrary={vi.fn()} />
+    </ReadestWebAccountContext.Provider>
+  );
+}
+
 describe('NimiReaderSession guest preview & account boundaries', () => {
   beforeEach(() => {
     vi.stubEnv('NEXT_PUBLIC_NIMI_CARRIER', 'web');
     localStorage.clear();
     mocks.activeWebAccountId = null;
+    mocks.ask.mockClear();
     mocks.clearWebPrivateLibraryFiles.mockClear();
     mocks.flushDetachedWebPrivateLibraryBooks.mockClear();
     mocks.clearAllAi.mockClear();
@@ -422,7 +470,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
   });
 
-  it('keeps stored account marker when session cache clearing rejects so next reload retries cache cleanup', async () => {
+  it('keeps guests out of the previous AI cache until a failed sign-out cleanup is retried', async () => {
     mocks.clearAllAi.mockRejectedValueOnce(new Error('IndexedDB write failed'));
     const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
     const { shell, snapshot } = createMockShell({
@@ -452,10 +500,59 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
       shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
     });
 
-    await waitFor(() => expect(screen.getByTestId('reading-page').textContent).toBe('Page 1'));
+    await screen.findByRole('alert');
+    expect(screen.queryByTestId('reading-page')).toBeNull();
+    expect(mocks.activeWebAccountId).toBeNull();
     expect(mocks.clearAllAi).toHaveBeenCalledTimes(1);
     expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
     expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBe('account-A');
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByTestId('reading-page');
+    expect(mocks.clearAllAi).toHaveBeenCalledTimes(2);
+    expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBeNull();
+    expect(mocks.activeWebAccountId).toBeNull();
+  });
+
+  it('keeps the previous marker through overlapping switches and retries for the latest identity only', async () => {
+    localStorage.setItem(WEB_NIMI_ACCOUNT_STORAGE_KEY, 'account-A');
+    const { shell, snapshot } = createMockShell({
+      identity: { status: 'signed-in', user: { accountId: 'account-B' } },
+      webView: null,
+    });
+    mocks.shell = shell;
+    let rejectClear!: (reason: Error) => void;
+    mocks.clearTranslationCache.mockImplementationOnce(
+      () =>
+        new Promise<number>((_, reject) => {
+          rejectClear = reject;
+        }),
+    );
+    render(
+      <NimiReaderSession>
+        <StatefulReaderProbe />
+      </NimiReaderSession>,
+    );
+    await waitFor(() => expect(mocks.clearTranslationCache).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      snapshot.identity = { status: 'signed-in', user: { accountId: 'account-C' } };
+      shell.dispatchEvent(new CustomEvent('nimi:state-change'));
+      rejectClear(new Error('Translation cache failed'));
+    });
+    expect(mocks.activeWebAccountId).toBeNull();
+    expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBe('account-A');
+    expect(screen.queryByTestId('reading-page')).toBeNull();
+    act(() => {
+      snapshot.identity = { status: 'signed-in', user: { accountId: 'account-B' } };
+      shell.dispatchEvent(new CustomEvent('nimi:state-change'));
+    });
+    expect(mocks.activeWebAccountId).toBeNull();
+    expect(screen.queryByTestId('reading-page')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await screen.findByTestId('reading-page');
+    expect(mocks.activeWebAccountId).toBe('account-B');
+    expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBe('account-B');
+    expect(mocks.clearTranslationCache).toHaveBeenCalledTimes(2);
+    expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
   });
 
   it('clears previous account session caches before mounting a different account on Web without deleting persisted account files', async () => {
@@ -580,6 +677,69 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     expect(
       await screen.findByText("Cleared this account's copies from this browser."),
     ).toBeTruthy();
+  });
+
+  it('prevents clearing from either entry until a PC import finishes even after closing the dialog', async () => {
+    mocks.activeWebAccountId = 'account-A';
+    let finish!: () => void;
+    const onImport = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const view = render(pcLibrary(onImport));
+    fireEvent.click(await screen.findByRole('button', { name: 'Read from PC' }));
+    await waitFor(() => expect(onImport).toHaveBeenCalledTimes(1));
+    const clear = screen.getByRole('button', { name: 'Clear account copies on this device' });
+    expect.soft((clear as HTMLButtonElement).disabled).toBe(true);
+    view.rerender(accountSettings());
+    fireEvent.click(screen.getByText('Advanced Settings'));
+    const menuClear = screen.getByText('Clear Account Copies on This Device…');
+    fireEvent.click(menuClear);
+    expect.soft(mocks.ask).not.toHaveBeenCalled();
+    await act(async () => {
+      finish();
+    });
+    expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
+    fireEvent.click(menuClear);
+    await waitFor(() => expect(mocks.clearWebPrivateLibraryFiles).toHaveBeenCalledTimes(1));
+    expect(mocks.ask).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    'settings',
+    'dialog',
+  ])('prevents a new PC import during a clear started from %s', async (from) => {
+    mocks.activeWebAccountId = 'account-A';
+    let finish!: (hashes: string[]) => void;
+    mocks.clearWebPrivateLibraryFiles.mockImplementationOnce(
+      () =>
+        new Promise<string[]>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const onImport = vi.fn(async () => {});
+    const view = render(from === 'settings' ? accountSettings() : pcLibrary(onImport));
+    if (from === 'settings') {
+      fireEvent.click(screen.getByText('Advanced Settings'));
+      fireEvent.click(screen.getByText('Clear Account Copies on This Device…'));
+    } else {
+      await screen.findByRole('button', { name: 'Read from PC' });
+      fireEvent.click(screen.getByText('Clear account copies on this device'));
+      fireEvent.click(screen.getByText('Confirm Clear'));
+    }
+    await waitFor(() => expect(mocks.clearWebPrivateLibraryFiles).toHaveBeenCalledTimes(1));
+    view.unmount();
+    render(pcLibrary(onImport));
+    const importButton = await screen.findByRole('button', { name: 'Read from PC' });
+    fireEvent.click(importButton);
+    await act(async () => {
+      finish([]);
+    });
+    expect(onImport).not.toHaveBeenCalled();
+    fireEvent.click(importButton);
+    await waitFor(() => expect(onImport).toHaveBeenCalledTimes(1));
   });
 
   it('serializes Account B activation behind an in-flight Account A detach flush without wiping Account B marker or caches', async () => {

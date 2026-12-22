@@ -36,6 +36,7 @@ function createInMemoryIndexedDB() {
   }
 
   const databases = new Map<string, DbState>();
+  let failClearStore: string | undefined;
 
   const schedule = (fn: () => void) => {
     queueMicrotask(fn);
@@ -191,6 +192,10 @@ function createInMemoryIndexedDB() {
                 }),
               clear: () =>
                 track(() => {
+                  if (name === failClearStore) {
+                    failClearStore = undefined;
+                    throw new Error('Cache clear failed');
+                  }
                   storeState.records.clear();
                   return undefined;
                 }),
@@ -271,6 +276,10 @@ function createInMemoryIndexedDB() {
     KeyRange: FakeIDBKeyRangeImpl,
     reset() {
       databases.clear();
+      failClearStore = undefined;
+    },
+    failNextClear(store: string) {
+      failClearStore = store;
     },
     dumpPaths(dbName: string, storeName: string): string[] {
       const store = databases.get(dbName)?.stores.get(storeName);
@@ -335,6 +344,7 @@ import {
   setCompletedSearchSnapshot,
 } from '@/app/library/utils/searchSnapshot';
 import { aiStore } from '@/services/ai/storage/aiStore';
+import { ingestFile } from '@/services/ingestService';
 import {
   clearCurrentAccountLocalLibrary,
   clearPrivateReadestState,
@@ -1128,6 +1138,106 @@ describe('Nimi Web in-memory IndexedDB storage ownership & session boundaries', 
     expect((await service.loadBookConfig(pcBookB!, settings)).booknotes?.[0]?.note).toBe(
       'Account B private note',
     );
+  });
+
+  it.each([
+    'conversations',
+    'translations',
+  ])('blocks access after a failed %s clear until cleanup succeeds', async (store) => {
+    localStorage.setItem(WEB_NIMI_ACCOUNT_STORAGE_KEY, 'account-A');
+    setActiveWebAccountId('account-A');
+    await aiStore.saveConversation({
+      id: 'conv-A',
+      bookHash: 'same-book',
+      title: 'Private chat',
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    await storeInCache('passage', 'private translation', 'en', 'zh', 'custom:nimi');
+    idbHarness.failNextClear(store);
+    await expect(
+      clearPrivateReadestState({ web: true, persistedScope: 'caches-only' }),
+    ).rejects.toThrow('Cache clear failed');
+    expect(getActiveWebAccountId()).toBeNull();
+    expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBe('account-A');
+    const db = store === 'translations' ? 'TranslationCache' : 'readest-ai';
+    expect(idbHarness.dumpPaths(db, store)).toHaveLength(1);
+    // A lookup from the departing workspace can finish after memory was cleared
+    // but before IndexedDB commits the deletion.
+    const staleReads = Promise.all([
+      aiStore.getConversations('same-book'),
+      getFromCache('passage', 'en', 'zh', 'custom:nimi'),
+    ]);
+    await clearPrivateReadestState({ web: true, persistedScope: 'caches-only' });
+    await staleReads;
+    expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBeNull();
+    expect(idbHarness.dumpPaths(db, store)).toEqual([]);
+    expect(await aiStore.getConversations('same-book')).toEqual([]);
+    expect(await getFromCache('passage', 'en', 'zh', 'custom:nimi')).toBeNull();
+  });
+
+  it('preserves both shelves and their annotations on a device re-import behind a private copy', async () => {
+    const settings = await service.loadSettings();
+    const file = loadFixtureFile('repro-3688.epub');
+    const saveNote = async (book: Book, note: string) => {
+      await service.saveBookConfig(
+        book,
+        {
+          ...(await service.loadBookConfig(book, settings)),
+          booknotes: [
+            {
+              id: note,
+              type: 'annotation',
+              note,
+              cfi: 'epubcfi(/6/2!/4/4/1:0)',
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        },
+        settings,
+      );
+    };
+    setActiveWebAccountId('account-A');
+    const privateShelf: Book[] = [];
+    const privateBook = await service.importBook(file, privateShelf, {
+      nimiAccountId: 'account-A',
+    });
+    privateBook!.groupId = 'private-group';
+    await service.saveLibraryBooks(privateShelf);
+    await saveNote(privateBook!, 'private');
+
+    setActiveWebAccountId(null);
+    const deviceShelf: Book[] = [];
+    const deviceBook = await service.importBook(file, deviceShelf);
+    const deviceMetadata = {
+      readingStatus: 'finished',
+      groupId: 'device-group',
+      groupName: 'Device',
+      progress: [12, 12],
+      title: 'Device title',
+      tags: ['device-tag'],
+      createdAt: 5,
+      updatedAt: 6,
+    };
+    Object.assign(deviceBook!, deviceMetadata);
+    await service.saveLibraryBooks(deviceShelf);
+    await saveNote(deviceBook!, 'device');
+
+    setActiveWebAccountId('account-A');
+    const books = await service.loadLibraryBooks();
+    await ingestFile(
+      { file, books, groupId: 'local-target' },
+      { appService: service, settings, isLoggedIn: false },
+    );
+    await service.saveLibraryBooks(books);
+    const [active] = await service.loadLibraryBooks();
+    expect((await service.loadBookConfig(active!, settings)).booknotes?.[0]?.note).toBe('private');
+    expect.soft(active).toMatchObject({ nimiAccountId: 'account-A', groupId: 'private-group' });
+    await clearPrivateReadestState({ web: true, persistedScope: 'caches-only' });
+    const [device] = await service.loadLibraryBooks();
+    expect((await service.loadBookConfig(device!, settings)).booknotes?.[0]?.note).toBe('device');
+    expect(device).toMatchObject(deviceMetadata);
   });
 
   it('preserves Account A private annotations without leaking to Guest or Account B when the same EPUB is re-imported locally', async () => {

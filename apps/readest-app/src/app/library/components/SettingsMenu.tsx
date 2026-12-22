@@ -42,7 +42,11 @@ import {
 import { selectDirectory } from '@/utils/bridge';
 import { eventDispatcher } from '@/utils/event';
 import { nextThemeMode } from '@/utils/ambientLight';
-import { useReadestWebAccountId } from '@/services/nimi/web-view';
+import {
+  runPcLibraryOperation,
+  usePcLibraryOperation,
+  useReadestWebAccountId,
+} from '@/services/nimi/web-view';
 import UserAvatar from '@/components/UserAvatar';
 import MenuItem from '@/components/MenuItem';
 import Quota from '@/components/Quota';
@@ -75,7 +79,7 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
 
   const [isRefreshingMetadata, setIsRefreshingMetadata] = useState(false);
   const [refreshMetadataProgress, setRefreshMetadataProgress] = useState('');
-  const [isClearingAccountCopies, setIsClearingAccountCopies] = useState(false);
+  const pcOperation = usePcLibraryOperation();
   const webAccountId = useReadestWebAccountId();
   const activeWebAccountId =
     process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web' ? webAccountId : null;
@@ -199,14 +203,13 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
   };
 
   const handleClearAccountCopies = async () => {
-    if (!appService || !activeWebAccountId || isClearingAccountCopies) return;
+    if (!appService || !activeWebAccountId) return;
     const confirmed = await appService.ask(
       _(
         "Remove this account's PC-imported copies, notes, highlights, and reading progress from this browser? Locally imported device books and other accounts are kept.",
       ),
     );
     if (!confirmed) return;
-    setIsClearingAccountCopies(true);
     try {
       const { clearCurrentAccountLocalLibrary } = await import('@/services/nimi/private-state');
       await clearCurrentAccountLocalLibrary(activeWebAccountId);
@@ -222,8 +225,6 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
         timeout: 4000,
         type: 'error',
       });
-    } finally {
-      setIsClearingAccountCopies(false);
     }
   };
 
@@ -482,9 +483,15 @@ const SettingsMenu: React.FC<SettingsMenuProps> = ({ onPullLibrary, setIsDropdow
           {activeWebAccountId && (
             <MenuItem
               label={_('Clear Account Copies on This Device…')}
-              description={isClearingAccountCopies ? _('Clearing…') : ''}
-              onClick={handleClearAccountCopies}
-              disabled={isClearingAccountCopies}
+              description={
+                pcOperation === 'clear'
+                  ? _('Clearing…')
+                  : pcOperation === 'import'
+                    ? _('Importing…')
+                    : ''
+              }
+              onClick={() => void runPcLibraryOperation('clear', handleClearAccountCopies)}
+              disabled={!!pcOperation}
             />
           )}
           {!isPinEnabled && (

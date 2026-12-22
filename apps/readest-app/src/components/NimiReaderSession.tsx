@@ -35,6 +35,7 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
     () => process.env['NEXT_PUBLIC_NIMI_CARRIER'] === 'web' && readStoredWebAccountId() !== null,
   );
   const [clearingPrivateState, setClearingPrivateState] = useState(false);
+  const [retryCleanup, setRetryCleanup] = useState<() => void>();
   const _ = useTranslation();
   const language = i18n.language?.startsWith('zh') ? 'zh' : 'en';
   const [failure, setFailure] = useState<string>();
@@ -78,6 +79,7 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
         pendingClearNextAccount = nextWebAccountId;
         clearInFlight = true;
         if (web && persistedScope !== 'none') {
+          setRetryCleanup(undefined);
           setClearingPrivateState(true);
         }
         const task = clearPrivateReadestState({
@@ -90,17 +92,27 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
         if (bumpWorkspace) {
           setWorkspaceEpoch((epoch) => epoch + 1);
         }
-        void task.finally(() => {
-          if (controller.signal.aborted || clearSequence !== sequence) return;
-          clearInFlight = false;
-          const nextId = pendingClearNextAccount;
-          pendingClearNextAccount = undefined;
-          if (web && nextId) {
-            writeStoredWebAccountId(nextId);
-            applyActiveWebAccount(nextId);
-          }
-          setClearingPrivateState(false);
-        });
+        void task.then(
+          () => {
+            if (controller.signal.aborted || clearSequence !== sequence) return;
+            clearInFlight = false;
+            const nextId = pendingClearNextAccount;
+            pendingClearNextAccount = undefined;
+            if (web && nextId) {
+              writeStoredWebAccountId(nextId);
+              applyActiveWebAccount(nextId);
+            }
+            setClearingPrivateState(false);
+          },
+          () => {
+            if (controller.signal.aborted || clearSequence !== sequence) return;
+            // Keep the workspace detached. Shell events may still change the target
+            // while the user fixes browser storage and retries.
+            setRetryCleanup(
+              () => () => clearSession(persistedScope, false, pendingClearNextAccount),
+            );
+          },
+        );
       };
 
       const sync = () => {
@@ -130,6 +142,7 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
         if (web) {
           const storedAccount = readStoredWebAccountId();
           if (identity.status === 'checking') {
+            pendingClearNextAccount = undefined;
             applyActiveWebAccount(null);
             setAwaitingIdentity(storedAccount !== null);
             setWebView(view);
@@ -335,6 +348,20 @@ export default function NimiReaderSession({ children }: { children: ReactNode })
   if (!activeShell) return null;
 
   if (web) {
+    if (retryCleanup) {
+      return (
+        <div className='flex min-h-dvh flex-col items-center justify-center gap-4 p-6 text-center'>
+          <p role='alert'>
+            {_(
+              'Could not clear the previous session’s AI and translation data. Check browser storage and retry to open your library.',
+            )}
+          </p>
+          <button type='button' className='btn btn-contrast' onClick={retryCleanup}>
+            {_('Retry')}
+          </button>
+        </div>
+      );
+    }
     if (
       revokedLock ||
       activeShell.snapshot.pendingRevocation ||
