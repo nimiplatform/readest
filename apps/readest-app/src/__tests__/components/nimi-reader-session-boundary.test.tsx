@@ -6,7 +6,8 @@ import type { NimiShellElement } from '@nimiplatform/app-shell';
 
 const mocks = vi.hoisted(() => ({
   shell: null as NimiShellElement | null,
-  clearWebLibraryFiles: vi.fn(async () => undefined),
+  activeWebAccountId: null as string | null,
+  clearWebPrivateLibraryFiles: vi.fn(async () => [] as string[]),
   clearAllAi: vi.fn(async () => undefined),
   clearMemoryCachesAi: vi.fn(),
   clearTranslationCache: vi.fn(async () => 0),
@@ -21,7 +22,11 @@ vi.mock('@/services/nimi/web', () => ({
 }));
 
 vi.mock('@/services/webAppService', () => ({
-  clearWebLibraryFiles: mocks.clearWebLibraryFiles,
+  clearWebPrivateLibraryFiles: mocks.clearWebPrivateLibraryFiles,
+  getActiveWebAccountId: () => mocks.activeWebAccountId,
+  setActiveWebAccountId: (accountId: string | null) => {
+    mocks.activeWebAccountId = accountId && accountId.trim() ? accountId : null;
+  },
 }));
 
 vi.mock('@/services/ai/storage/aiStore', () => ({
@@ -62,6 +67,7 @@ import {
   addLibrarySearchHistory,
   loadLibrarySearchHistory,
 } from '@/app/library/utils/searchHistory';
+import { slotSignal } from '@/services/nimi/slots';
 import { WEB_NIMI_ACCOUNT_STORAGE_KEY } from '@/services/nimi/private-state';
 import { requireReadestNimiRuntime } from '@/services/nimi/session';
 import { ReadestWebViewContext } from '@/services/nimi/web-view';
@@ -137,7 +143,8 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
   beforeEach(() => {
     vi.stubEnv('NEXT_PUBLIC_NIMI_CARRIER', 'web');
     localStorage.clear();
-    mocks.clearWebLibraryFiles.mockClear();
+    mocks.activeWebAccountId = null;
+    mocks.clearWebPrivateLibraryFiles.mockClear();
     mocks.clearAllAi.mockClear();
     mocks.clearMemoryCachesAi.mockClear();
     mocks.clearTranslationCache.mockClear();
@@ -179,7 +186,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
       expect(requireRuntime).toHaveBeenCalledWith({ feature: 'From PC library' }),
     );
     expect(screen.getByTestId('reading-page').textContent).toBe('Page 2');
-    expect(mocks.clearWebLibraryFiles).not.toHaveBeenCalled();
+    expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
   });
 
   it('preserves reading state and library across transient-disconnect (retained: true)', async () => {
@@ -221,7 +228,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     expect(screen.getByTestId('reading-page').textContent).toBe('Page 2');
     expect(useLibraryStore.getState().library).toHaveLength(1);
     expect(useAIChatStore.getState().currentBookHash).toBe(sampleBook.hash);
-    expect(mocks.clearWebLibraryFiles).not.toHaveBeenCalled();
+    expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
   });
 
   it('clears private library, book data, search cache, and AI chat on signed-out (retained: false) while keeping settings', async () => {
@@ -284,9 +291,147 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
     expect(getCompletedSearchSnapshot()).toBeNull();
     expect(loadLibrarySearchHistory('text')).toEqual([]);
     expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBeNull();
-    expect(mocks.clearWebLibraryFiles).toHaveBeenCalledTimes(1);
+    expect(mocks.clearWebPrivateLibraryFiles).toHaveBeenCalledTimes(1);
     expect(mocks.clearAllAi).toHaveBeenCalledTimes(1);
     expect(useSettingsStore.getState().settings.globalViewSettings.defaultFontSize).toBe(22);
+  });
+
+  it('suspends private access on temporary unavailable without deleting persisted account books, then clears on signed-out', async () => {
+    const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
+    const { shell, snapshot } = createMockShell({
+      identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
+      webView: { viewKey: 'view-A', scope },
+    });
+    mocks.shell = shell;
+    useLibraryStore.getState().setLibrary([{ ...sampleBook, nimiAccountId: 'account-A' }]);
+    useAIChatStore.setState({ currentBookHash: sampleBook.hash, activeConversationId: 'conv-1' });
+
+    render(
+      <NimiReaderSession>
+        <StatefulReaderProbe />
+      </NimiReaderSession>,
+    );
+
+    expect((await screen.findByTestId('reading-page')).textContent).toBe('Page 1');
+    expect(mocks.activeWebAccountId).toBe('account-A');
+
+    act(() => {
+      (shell as unknown as { scope: null }).scope = null;
+      snapshot.identity = { status: 'unavailable' };
+      snapshot.webView = null;
+      // Match real <nimi-shell> order: scope-change ('session-changed', retained: false) BEFORE state-change.
+      shell.dispatchEvent(
+        new CustomEvent('nimi:scope-change', {
+          detail: { scope: null, viewKey: null, retained: false, reason: 'session-changed' },
+        }),
+      );
+      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('reading-page').textContent).toBe('Page 1'));
+    expect(mocks.activeWebAccountId).toBeNull();
+    expect(useLibraryStore.getState().library).toEqual([]);
+    expect(useAIChatStore.getState().currentBookHash).toBeNull();
+    expect(mocks.clearAllAi).toHaveBeenCalledTimes(1);
+    expect(mocks.clearTranslationCache).toHaveBeenCalledTimes(1);
+    expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
+    expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBe('account-A');
+
+    // Repeated unavailable state changes must not disrupt ongoing guest reading.
+    fireEvent.click(screen.getByText('Next Page'));
+    expect(screen.getByTestId('reading-page').textContent).toBe('Page 2');
+    act(() => {
+      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
+    });
+    expect(screen.getByTestId('reading-page').textContent).toBe('Page 2');
+    expect(mocks.clearAllAi).toHaveBeenCalledTimes(1);
+
+    // Explicit sign-out afterward purges the previously suspended account's persisted private copies.
+    act(() => {
+      snapshot.identity = { status: 'signed-out' };
+      shell.dispatchEvent(
+        new CustomEvent('nimi:scope-change', {
+          detail: { scope: null, viewKey: null, retained: false, reason: 'signed-out' },
+        }),
+      );
+      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
+    });
+    await waitFor(() => expect(screen.getByTestId('reading-page').textContent).toBe('Page 1'));
+    expect(mocks.clearWebPrivateLibraryFiles).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBeNull();
+  });
+
+  it('drops runtime slots and webView without wiping private library on non-retained PC disconnect while still signed-in as same account', async () => {
+    const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
+    const { shell, snapshot } = createMockShell({
+      identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
+      webView: { viewKey: 'view-A', scope },
+    });
+    mocks.shell = shell;
+    useLibraryStore.getState().setLibrary([{ ...sampleBook, nimiAccountId: 'account-A' }]);
+
+    render(
+      <NimiReaderSession>
+        <StatefulReaderProbe />
+      </NimiReaderSession>,
+    );
+
+    expect((await screen.findByTestId('reading-page')).textContent).toBe('Page 1');
+    fireEvent.click(screen.getByText('Next Page'));
+    expect(screen.getByTestId('reading-page').textContent).toBe('Page 2');
+    const mainSignal = slotSignal('main');
+
+    act(() => {
+      (shell as unknown as { scope: null }).scope = null;
+      snapshot.webView = null;
+      shell.dispatchEvent(
+        new CustomEvent('nimi:scope-change', {
+          detail: { scope: null, viewKey: null, retained: false, reason: 'session-changed' },
+        }),
+      );
+      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
+    });
+
+    expect(mainSignal.aborted).toBe(true);
+    expect(screen.getByTestId('reading-page').textContent).toBe('Page 2');
+    expect(mocks.activeWebAccountId).toBe('account-A');
+    expect(useLibraryStore.getState().library).toHaveLength(1);
+    expect(mocks.clearWebPrivateLibraryFiles).not.toHaveBeenCalled();
+  });
+
+  it('keeps stored account marker when clearWebPrivateLibraryFiles rejects so next reload retries cleanup', async () => {
+    mocks.clearWebPrivateLibraryFiles.mockRejectedValueOnce(new Error('IndexedDB write failed'));
+    const scope = { signal: new AbortController().signal, viewKey: 'conn-1' };
+    const { shell, snapshot } = createMockShell({
+      identity: { status: 'signed-in', viewKey: 'id-A', user: { accountId: 'account-A' } },
+      webView: { viewKey: 'view-A', scope },
+    });
+    mocks.shell = shell;
+
+    render(
+      <NimiReaderSession>
+        <StatefulReaderProbe />
+      </NimiReaderSession>,
+    );
+
+    expect((await screen.findByTestId('reading-page')).textContent).toBe('Page 1');
+    expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBe('account-A');
+
+    act(() => {
+      (shell as unknown as { scope: null }).scope = null;
+      snapshot.identity = { status: 'signed-out' };
+      snapshot.webView = null;
+      shell.dispatchEvent(
+        new CustomEvent('nimi:scope-change', {
+          detail: { scope: null, viewKey: null, retained: false, reason: 'signed-out' },
+        }),
+      );
+      shell.dispatchEvent(new CustomEvent('nimi:state-change', { detail: { snapshot } }));
+    });
+
+    await waitFor(() => expect(screen.getByTestId('reading-page').textContent).toBe('Page 1'));
+    expect(mocks.clearWebPrivateLibraryFiles).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBe('account-A');
   });
 
   it('clears previous account state before mounting a different account on Web', async () => {
@@ -307,9 +452,11 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
 
     expect((await screen.findByTestId('reading-page')).textContent).toBe('Page 1');
     expect(useLibraryStore.getState().library).toEqual([]);
-    expect(mocks.clearWebLibraryFiles).toHaveBeenCalledTimes(1);
+    expect(mocks.clearWebPrivateLibraryFiles).toHaveBeenCalledTimes(1);
+    expect(mocks.clearWebPrivateLibraryFiles).toHaveBeenCalledWith({ keepAccountId: 'account-B' });
     expect(mocks.clearAllAi).toHaveBeenCalledTimes(1);
     expect(localStorage.getItem(WEB_NIMI_ACCOUNT_STORAGE_KEY)).toBe('account-B');
+    expect(mocks.activeWebAccountId).toBe('account-B');
   });
 
   it('hides workspace immediately and clears private state on revocation', async () => {
@@ -338,7 +485,7 @@ describe('NimiReaderSession guest preview & account boundaries', () => {
 
     expect(screen.queryByTestId('reading-page')).toBeNull();
     expect(useLibraryStore.getState().library).toEqual([]);
-    expect(mocks.clearWebLibraryFiles).toHaveBeenCalledTimes(1);
+    expect(mocks.clearWebPrivateLibraryFiles).toHaveBeenCalledTimes(1);
   });
 
   it('drops stale PC library catalog responses when scope aborts mid-request and states copies do not live-sync', async () => {

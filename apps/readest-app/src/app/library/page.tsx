@@ -134,6 +134,7 @@ import ImportFromFolderDialog, {
 import dynamic from 'next/dynamic';
 import PcLibraryDialog from './components/PcLibraryDialog';
 import { requireReadestNimiRuntime } from '@/services/nimi/session';
+import { getActiveWebAccountId } from '@/services/webAppService';
 import WebSourcesDialog from './components/WebSourcesDialog';
 import ImportNovelDialog from './components/ImportNovelDialog';
 import ImportPastedTextDialog from './components/ImportPastedTextDialog';
@@ -977,7 +978,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const importBooks = (
     files: SelectedFile[],
     groupId?: string,
-    options: { silent?: boolean; skipped?: string[] } = {},
+    options: { silent?: boolean; skipped?: string[]; nimiAccountId?: string } = {},
   ): Promise<{ failedPaths: string[]; importedCount: number }> =>
     // Whole runs are serialized (see enqueueImportRun); the lookup index is
     // built inside the run so a queued run sees everything the previous one
@@ -987,7 +988,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
   const importBooksRun = async (
     files: SelectedFile[],
     groupId?: string,
-    options: { silent?: boolean; skipped?: string[] } = {},
+    options: { silent?: boolean; skipped?: string[]; nimiAccountId?: string } = {},
   ): Promise<{ failedPaths: string[]; importedCount: number }> => {
     setLoading(true);
     const { library } = useLibraryStore.getState();
@@ -1095,6 +1096,7 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
             lookupIndex,
             groupId: resolvedGroupId,
             groupName: resolvedGroupName,
+            nimiAccountId: options.nimiAccountId,
           },
           { appService, settings: liveSettings, isLoggedIn: !!user, appBooksPrefix },
         );
@@ -1131,6 +1133,9 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
     await runWithConcurrency(effectiveFiles, IMPORT_CONCURRENCY, async (selectedFile) => {
       const book = await processFile(selectedFile);
       if (book) {
+        if (options.nimiAccountId && getActiveWebAccountId() !== options.nimiAccountId) {
+          return;
+        }
         await updateBooks(envConfig, [book], { skipSave: true });
         checkpoint.touch();
       }
@@ -2300,7 +2305,13 @@ const LibraryPageContent = ({ searchParams }: { searchParams: ReadonlyURLSearchP
         <PcLibraryDialog
           onClose={() => setShowPcLibrary(false)}
           onImport={async (file) => {
-            await importBooks([{ file }], getImportTargetGroupId());
+            const accountId = getActiveWebAccountId();
+            if (!accountId) {
+              throw new Error(_('Connect to Nimi Home to browse a PC library.'));
+            }
+            await importBooks([{ file }], getImportTargetGroupId(), {
+              nimiAccountId: accountId,
+            });
           }}
         />
       )}

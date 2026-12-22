@@ -423,6 +423,9 @@ const migratePairedAudiobook = async (
  * paired audio must be durable in the survivor directory before a duplicate
  * directory can be removed.
  */
+const sameBookOwnership = (book: Book, ownerAccountId: string | undefined): boolean =>
+  (book.nimiAccountId ?? undefined) === (ownerAccountId ?? undefined);
+
 export async function mergeBooks(
   fs: FileSystem,
   books: Book[],
@@ -444,7 +447,9 @@ export async function mergeBooks(
           b.format === book.format &&
           (b.metaHash === book.metaHash || (!!stableHash && getStableBookHash(b) === stableHash)),
       );
-  const duplicates = [...new Set(candidates)].filter((b) => !b.deletedAt && b !== book);
+  const duplicates = [...new Set(candidates)].filter(
+    (b) => !b.deletedAt && b !== book && sameBookOwnership(b, book.nimiAccountId),
+  );
   if (duplicates.length === 0) return undefined;
 
   const allCandidates = [book, ...duplicates];
@@ -518,6 +523,12 @@ export interface ImportBookInternalOptions extends ImportBookOptions {
    * import will proceed down the slow path as before).
    */
   osPlatform?: OsPlatform;
+  /**
+   * Optional hook invoked right before book files are created under `Books/`.
+   * Used by `WebAppService` to bind account-private books to their isolated
+   * browser namespace before any write lands.
+   */
+  onPrepareBookStorage?: (book: Book) => void;
 }
 
 /**
@@ -559,6 +570,8 @@ export async function importBook(
     inPlace = false,
     lookupIndex,
     osPlatform,
+    nimiAccountId,
+    onPrepareBookStorage,
   } = options;
   // In-place is only meaningful for formats the reader can parse natively.
   // DOCX/RTF are converted to EPUB and must be persisted into Books/ — the
@@ -743,6 +756,20 @@ export async function importBook(
     let existingBook = lookupIndex
       ? lookupIndex.byHash.get(hash)
       : books.find((b) => b.hash === hash);
+    // A soft-deleted device tombstone must never hijack an account-private PC
+    // library import into public `Readest/Books`: leave the device tombstone
+    // unmutated and create a fresh private copy in the account's namespace.
+    let replacedDeletedDeviceTombstone: Book | undefined;
+    if (
+      existingBook &&
+      !transient &&
+      existingBook.deletedAt &&
+      !existingBook.nimiAccountId &&
+      nimiAccountId
+    ) {
+      replacedDeletedDeviceTombstone = existingBook;
+      existingBook = undefined;
+    }
     const metaHash =
       isFilenameSalted(format) && existingBook?.metaHash
         ? existingBook.metaHash
@@ -754,6 +781,7 @@ export async function importBook(
       ? getStableMetadataHash(loadedBook.metadata)
       : undefined;
     let metaHashMatch = false;
+    let promotedFromPrivate = false;
     let oldBookDir: string | undefined;
     if (existingBook) {
       rememberBookState(existingBook);
@@ -765,6 +793,10 @@ export async function importBook(
         }
         existingBook.deletedAt = null;
         existingBook.fileSyncDeletionRequestedAt = null;
+        if (existingBook.nimiAccountId && !nimiAccountId) {
+          delete existingBook.nimiAccountId;
+          promotedFromPrivate = true;
+        }
       }
       existingBook.createdAt = Date.now();
       existingBook.updatedAt = Date.now();
@@ -777,8 +809,16 @@ export async function importBook(
       if (!existingBook) {
         const metaKey = `${metaHash}:${format}`;
         let firstMatch = lookupIndex
-          ? (lookupIndex.byMetaKey.get(metaKey) ?? []).find((b) => !b.deletedAt)
-          : books.find((b) => b.metaHash === metaHash && b.format === format && !b.deletedAt);
+          ? (lookupIndex.byMetaKey.get(metaKey) ?? []).find(
+              (b) => !b.deletedAt && sameBookOwnership(b, nimiAccountId),
+            )
+          : books.find(
+              (b) =>
+                b.metaHash === metaHash &&
+                b.format === format &&
+                !b.deletedAt &&
+                sameBookOwnership(b, nimiAccountId),
+            );
         // The metaHash of a calibre-built file moves with every export, so a
         // re-downloaded update of a book already in the library misses above
         // (issue #5959). Retry on the hash that leaves those throwaway
@@ -786,9 +826,15 @@ export async function importBook(
         if (!firstMatch && stableHash) {
           const stableKey = `${stableHash}:${format}`;
           firstMatch = lookupIndex
-            ? (lookupIndex.byStableKey.get(stableKey) ?? []).find((b) => !b.deletedAt)
+            ? (lookupIndex.byStableKey.get(stableKey) ?? []).find(
+                (b) => !b.deletedAt && sameBookOwnership(b, nimiAccountId),
+              )
             : books.find(
-                (b) => !b.deletedAt && b.format === format && getStableBookHash(b) === stableHash,
+                (b) =>
+                  !b.deletedAt &&
+                  b.format === format &&
+                  sameBookOwnership(b, nimiAccountId) &&
+                  getStableBookHash(b) === stableHash,
               );
         }
         if (firstMatch) {
@@ -802,7 +848,7 @@ export async function importBook(
       }
       // One book, last import wins: re-importing a retired version un-deletes
       // its row above, and the live version is merged into it here.
-      if (existingBook) {
+      if (existingBook && !promotedFromPrivate) {
         mergeResult = await mergeBooks(fs, books, existingBook, lookupIndex, stableHash);
         bestConfigData = mergeResult?.configData;
       }
@@ -832,6 +878,9 @@ export async function importBook(
       deletedAt: transient ? Date.now() : null,
       downloadedAt: Date.now(),
       updatedAt: Date.now(),
+      ...(!transient && (existingBook ? existingBook.nimiAccountId : nimiAccountId)
+        ? { nimiAccountId: existingBook ? existingBook.nimiAccountId : nimiAccountId }
+        : {}),
     };
     // update series info from metadata
     if (book.metadata?.belongsTo?.series) {
@@ -899,6 +948,11 @@ export async function importBook(
       existingBook.pageCount = book.pageCount;
       existingBook.metadataUpdatedAt = existingBook.updatedAt;
       existingBook.downloadedAt = Date.now();
+    }
+
+    // Bind browser storage namespace before any per-book files are created.
+    if (!transient) {
+      onPrepareBookStorage?.(existingBook || book);
     }
 
     // Idempotent create (recursive): a plain createDir defaults to
@@ -1024,10 +1078,16 @@ export async function importBook(
       const raced = lookupIndex
         ? lookupIndex.byHash.get(book.hash)
         : books.find((b) => b.hash === book.hash);
-      if (raced) {
+      if (raced && raced !== replacedDeletedDeviceTombstone) {
         existingBook = raced;
       } else {
-        books.push(book);
+        if (replacedDeletedDeviceTombstone) {
+          const tombstoneIdx = books.indexOf(replacedDeletedDeviceTombstone);
+          if (tombstoneIdx >= 0) books[tombstoneIdx] = book;
+          else books.push(book);
+        } else {
+          books.push(book);
+        }
         if (lookupIndex) {
           lookupIndex.byHash.set(book.hash, book);
           indexBookKeys(lookupIndex, book, book.metaHash, stableHash);
@@ -1053,6 +1113,8 @@ export async function importBook(
       // Exact hash match with duplicates removed — adopt the best config
       const config = await prepareConfig(bestConfigData, mergeResult?.audiobookSourceHash);
       await fs.writeFile(getConfigFilename(book), 'Books', serializeRawConfig(config));
+    } else if (promotedFromPrivate && !(await fs.exists(getConfigFilename(book), 'Books'))) {
+      await saveBookConfigFn(book, INIT_BOOK_CONFIG);
     }
 
     // Past this point the target book/config is authoritative. A later cleanup

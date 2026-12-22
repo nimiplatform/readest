@@ -55,6 +55,19 @@ export const cancelPendingLibrarySave = () => {
   }
   librarySaveAppService = null;
 };
+export const flushPendingDeviceLibrarySave = (): Promise<void> | null => {
+  if (librarySaveTimeoutId == null || !librarySaveAppService) {
+    cancelPendingLibrarySave();
+    return null;
+  }
+  const svc = librarySaveAppService;
+  cancelPendingLibrarySave();
+  const deviceBooks = useLibraryStore.getState().library.filter((book) => !book.nimiAccountId);
+  if (deviceBooks.length === 0) return null;
+  return svc.saveLibraryBooks(deviceBooks).catch((err) => {
+    console.warn('Failed to flush pending device library save:', err);
+  });
+};
 export const flushPendingLibrarySave = async () => {
   if (librarySaveTimeoutId == null || !librarySaveAppService) return;
   clearTimeout(librarySaveTimeoutId);

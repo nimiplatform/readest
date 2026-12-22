@@ -45,6 +45,11 @@ export interface IngestFileOptions {
    * the file into Books/<hash>/. Defaults to false.
    */
   forceCopy?: boolean;
+  /**
+   * Nimi Web account owning an account-private browser copy (such as a book
+   * imported from a signed-in Nimi PC library).
+   */
+  nimiAccountId?: string;
 }
 
 /**
@@ -206,6 +211,7 @@ export async function ingestFile(
     lookupIndex: opts.lookupIndex,
     transient: opts.transient,
     inPlace,
+    nimiAccountId: opts.nimiAccountId,
   });
   if (!book) return null;
 

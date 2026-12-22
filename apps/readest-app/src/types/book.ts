@@ -97,6 +97,12 @@ export interface ImportBookOptions {
   inPlace?: boolean;
   /** Pre-built lookup index for O(1) dedup during batch imports. */
   lookupIndex?: BookLookupIndex;
+  /**
+   * Nimi Web account owning an account-private browser copy (such as a book
+   * imported from a signed-in Nimi PC library). Omitted for guest/device-local
+   * imports so those stay in the device library across account transitions.
+   */
+  nimiAccountId?: string;
 }
 
 export interface Book {
@@ -186,6 +192,10 @@ export interface Book {
   // metadata), so a page-turn that wins whole-row LWW on updatedAt cannot
   // clobber a metadata edit (mirrors readingStatusUpdatedAt / coverUpdatedAt).
   metadataUpdatedAt?: number | null;
+  // Browser-local Nimi Web account that owns this private copy (for example,
+  // imported from a signed-in Nimi PC library). Omitted for guest/device-local
+  // books and pre-migration libraries; never published to sync peers.
+  nimiAccountId?: string;
 }
 
 export interface BookGroupType {

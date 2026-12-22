@@ -41,7 +41,9 @@ export async function saveLibraryBooks(
   options?: SaveLibraryBooksOptions,
 ): Promise<void> {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const incoming = books.map(({ coverImageUrl, ...rest }) => rest);
+  const incoming = books
+    .filter((book) => !book.nimiAccountId)
+    .map(({ coverImageUrl, ...rest }) => rest);
 
   if (options?.replace) {
     await safeSaveJSON(fs, getLibraryFilename(), 'Books', incoming);
@@ -56,7 +58,9 @@ export async function saveLibraryBooks(
   // must go through `{ replace: true }`.
   const existing = await safeLoadJSON<Book[]>(fs, getLibraryFilename(), 'Books', []);
   const merged = new Map<string, Book>();
-  for (const book of existing) merged.set(book.hash, book);
+  for (const book of existing) {
+    if (!book.nimiAccountId) merged.set(book.hash, book);
+  }
   for (const book of incoming) merged.set(book.hash, book); // incoming wins per hash
   await safeSaveJSON(fs, getLibraryFilename(), 'Books', Array.from(merged.values()));
 }

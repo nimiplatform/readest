@@ -1,37 +1,264 @@
-import { FileSystem, BaseDir, AppPlatform, ResolvedPath, FileItem } from '@/types/system';
+import {
+  FileSystem,
+  BaseDir,
+  AppPlatform,
+  ResolvedPath,
+  FileItem,
+  DeleteAction,
+  SaveLibraryBooksOptions,
+} from '@/types/system';
+import {
+  Book,
+  BookConfig,
+  BookContent,
+  FIXED_LAYOUT_FORMATS,
+  ImportBookOptions,
+} from '@/types/book';
+import { SystemSettings } from '@/types/settings';
 import { DatabaseOpts, DatabaseService } from '@/types/database';
 import { SchemaType } from '@/services/database/migrate';
+import type { BookNav } from '@/services/nav';
 import { getOSPlatform, isValidURL } from '@/utils/misc';
 import { isSafariBrowser } from '@/utils/ua';
 import { getPathFilename, getURLFilename } from '@/utils/path';
+import { getLibraryFilename } from '@/utils/book';
 import { RemoteFile } from '@/utils/file';
+import { deserializeConfig } from '@/utils/serializer';
 import { detectViewTransitionGroup, detectViewTransitionsAPI } from '@/utils/viewTransition';
 import { isPWA } from './environment';
 import { BaseAppService } from './appService';
+import * as BookSvc from './bookService';
+import * as CloudSvc from './cloudService';
+import { BookFileNotFoundError } from './errors';
+import { safeLoadJSON, safeSaveJSON } from './persistence';
 import {
   DATA_SUBDIR,
+  DEFAULT_BOOK_SEARCH_CONFIG,
+  DEFAULT_FIXED_LAYOUT_VIEW_SETTINGS,
   LOCAL_BOOKS_SUBDIR,
   LOCAL_DICTIONARIES_SUBDIR,
   LOCAL_FONTS_SUBDIR,
   LOCAL_IMAGES_SUBDIR,
+  NIMI_PRIVATE_SUBDIR,
 } from './constants';
 
 const basePrefix = async () => '';
+const COVER_CONCURRENCY = 20;
+
+let activeWebAccountId: string | null = null;
+let activeWebAccountEpoch = 0;
+const activeWebPrivateBookHashes = new Set<string>();
+
+export class PrivateStorageSessionAbortError extends Error {
+  constructor(message = 'Nimi session changed before the private storage operation completed.') {
+    super(message);
+    this.name = 'PrivateStorageSessionAbortError';
+  }
+}
+
+export function getWebPrivateBooksSubdir(accountId: string): string {
+  return `${NIMI_PRIVATE_SUBDIR}/${encodeURIComponent(accountId)}/Books`;
+}
+
+export function getActiveWebAccountId(): string | null {
+  return activeWebAccountId;
+}
+
+export function getActiveWebAccountEpoch(): number {
+  return activeWebAccountEpoch;
+}
+
+export function setActiveWebAccountId(accountId: string | null): void {
+  const normalized = accountId && accountId.trim() ? accountId : null;
+  if (normalized !== activeWebAccountId) {
+    activeWebAccountId = normalized;
+    activeWebAccountEpoch++;
+    activeWebPrivateBookHashes.clear();
+  }
+}
+
+export function isActiveWebPrivateBookHash(hash: string): boolean {
+  return activeWebAccountId !== null && activeWebPrivateBookHashes.has(hash);
+}
+
+const parsePrivateAccountFromFp = (fp: string): string | null => {
+  const prefix = `${NIMI_PRIVATE_SUBDIR}/`;
+  if (!fp.startsWith(prefix)) return null;
+  const rest = fp.slice(prefix.length);
+  const slash = rest.indexOf('/');
+  const encoded = slash === -1 ? rest : rest.slice(0, slash);
+  if (!encoded) return null;
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+};
+
+const assertPrivateAccountActive = (accountId: string, expectedEpoch?: number): void => {
+  if (
+    !accountId ||
+    activeWebAccountId !== accountId ||
+    (expectedEpoch !== undefined && activeWebAccountEpoch !== expectedEpoch)
+  ) {
+    throw new PrivateStorageSessionAbortError(
+      'Nimi session changed before the private book could be saved.',
+    );
+  }
+};
+
+export function registerActiveWebPrivateBookHash(
+  accountId: string,
+  hash: string,
+  expectedEpoch?: number,
+): void {
+  assertPrivateAccountActive(accountId, expectedEpoch);
+  activeWebPrivateBookHashes.add(hash);
+}
+
+export function unregisterActiveWebPrivateBookHash(hash: string): void {
+  activeWebPrivateBookHashes.delete(hash);
+}
+
+interface PrivateFileSystemScope {
+  accountId: string;
+  epoch: number;
+}
+
+function createPrivateScopedFileSystem(
+  baseFs: FileSystem,
+  getScope: () => PrivateFileSystemScope | null,
+): FileSystem {
+  const rewrite = (path: string, base: BaseDir): { path: string; base: BaseDir } => {
+    const scope = getScope();
+    if (!scope) return { path, base };
+    assertPrivateAccountActive(scope.accountId, scope.epoch);
+    const privatePrefix = getWebPrivateBooksSubdir(scope.accountId);
+    if (base === 'Books') {
+      const normalized = path.replace(/^[/\\]+/, '');
+      return { path: normalized ? `${privatePrefix}/${normalized}` : privatePrefix, base: 'None' };
+    }
+    const booksPrefix = `${LOCAL_BOOKS_SUBDIR}/`;
+    if (base === 'None' && path.startsWith(booksPrefix)) {
+      const rel = path.slice(booksPrefix.length).replace(/^[/\\]+/, '');
+      return { path: rel ? `${privatePrefix}/${rel}` : privatePrefix, base: 'None' };
+    }
+    if (base === 'None' && path === LOCAL_BOOKS_SUBDIR) {
+      return { path: privatePrefix, base: 'None' };
+    }
+    return { path, base };
+  };
+
+  return {
+    resolvePath(path: string, base: BaseDir) {
+      const target = rewrite(path, base);
+      return baseFs.resolvePath(target.path, target.base);
+    },
+    async getPrefix(base: BaseDir) {
+      const scope = getScope();
+      if (scope && base === 'Books') {
+        assertPrivateAccountActive(scope.accountId, scope.epoch);
+        return getWebPrivateBooksSubdir(scope.accountId);
+      }
+      return baseFs.getPrefix(base);
+    },
+    getURL(path: string) {
+      return baseFs.getURL(path);
+    },
+    async getBlobURL(path: string, base: BaseDir) {
+      const target = rewrite(path, base);
+      return baseFs.getBlobURL(target.path, target.base);
+    },
+    async getImageURL(path: string) {
+      const target = rewrite(path, 'None');
+      return baseFs.getImageURL(target.path);
+    },
+    async openFile(path: string, base: BaseDir, filename?: string, fetcher?: typeof fetch) {
+      const target = rewrite(path, base);
+      return baseFs.openFile(target.path, target.base, filename, fetcher);
+    },
+    async copyFile(srcPath: string, srcBase: BaseDir, dstPath: string, dstBase: BaseDir) {
+      const src = rewrite(srcPath, srcBase);
+      const dst = rewrite(dstPath, dstBase);
+      return baseFs.copyFile(src.path, src.base, dst.path, dst.base);
+    },
+    async readFile(path: string, base: BaseDir, mode: 'text' | 'binary') {
+      const target = rewrite(path, base);
+      return baseFs.readFile(target.path, target.base, mode);
+    },
+    async writeFile(path: string, base: BaseDir, content: string | ArrayBuffer | File) {
+      const target = rewrite(path, base);
+      return baseFs.writeFile(target.path, target.base, content);
+    },
+    async removeFile(path: string, base: BaseDir) {
+      const target = rewrite(path, base);
+      return baseFs.removeFile(target.path, target.base);
+    },
+    async readDir(path: string, base: BaseDir, extensions?: string[]) {
+      const target = rewrite(path, base);
+      return baseFs.readDir(target.path, target.base, extensions);
+    },
+    async createDir(path: string, base: BaseDir, recursive?: boolean) {
+      const target = rewrite(path, base);
+      return baseFs.createDir(target.path, target.base, recursive);
+    },
+    async removeDir(path: string, base: BaseDir, recursive?: boolean) {
+      const target = rewrite(path, base);
+      return baseFs.removeDir(target.path, target.base, recursive);
+    },
+    async exists(path: string, base: BaseDir) {
+      const target = rewrite(path, base);
+      return baseFs.exists(target.path, target.base);
+    },
+    async stats(path: string, base: BaseDir) {
+      const target = rewrite(path, base);
+      return baseFs.stats(target.path, target.base);
+    },
+  };
+}
+
+const extractFirstPathSegment = (raw: string): string | null => {
+  const trimmed = raw.replace(/^[/\\]+/, '');
+  if (!trimmed) return null;
+  const sep = trimmed.search(/[/\\]/);
+  return sep === -1 ? trimmed : trimmed.slice(0, sep);
+};
+
+const resolveBooksPath = (relativePath: string): string => {
+  if (activeWebAccountId) {
+    const segment = extractFirstPathSegment(relativePath);
+    if (segment && activeWebPrivateBookHashes.has(segment)) {
+      const normalized = relativePath.replace(/^[/\\]+/, '');
+      return `${getWebPrivateBooksSubdir(activeWebAccountId)}/${normalized}`;
+    }
+  }
+  return `${LOCAL_BOOKS_SUBDIR}/${relativePath}`;
+};
 
 const resolvePath = (path: string, base: BaseDir): ResolvedPath => {
   switch (base) {
     case 'Data':
       return { baseDir: 0, basePrefix, fp: `${DATA_SUBDIR}/${path}`, base };
     case 'Books':
-      return { baseDir: 0, basePrefix, fp: `${LOCAL_BOOKS_SUBDIR}/${path}`, base };
+      return { baseDir: 0, basePrefix, fp: resolveBooksPath(path), base };
     case 'Fonts':
       return { baseDir: 0, basePrefix, fp: `${LOCAL_FONTS_SUBDIR}/${path}`, base };
     case 'Images':
       return { baseDir: 0, basePrefix, fp: `${LOCAL_IMAGES_SUBDIR}/${path}`, base };
     case 'Dictionaries':
       return { baseDir: 0, basePrefix, fp: `${LOCAL_DICTIONARIES_SUBDIR}/${path}`, base };
-    case 'None':
+    case 'None': {
+      const booksPrefix = `${LOCAL_BOOKS_SUBDIR}/`;
+      if (path.startsWith(booksPrefix)) {
+        return {
+          baseDir: 0,
+          basePrefix,
+          fp: resolveBooksPath(path.slice(booksPrefix.length)),
+          base,
+        };
+      }
       return { baseDir: 0, basePrefix, fp: path, base };
+    }
     default:
       return { baseDir: 0, basePrefix, fp: `${base}/${path}`, base };
   }
@@ -56,25 +283,120 @@ async function openIndexedDB(): Promise<IDBDatabase> {
   });
 }
 
-export async function clearWebLibraryFiles(): Promise<void> {
-  if (typeof indexedDB === 'undefined') return;
+const parsePrivateBookHashFromPath = (path: string): string | null => {
+  const prefix = `${NIMI_PRIVATE_SUBDIR}/`;
+  if (!path.startsWith(prefix)) return null;
+  const parts = path.slice(prefix.length).split('/');
+  if (parts.length < 3 || parts[1] !== 'Books') return null;
+  const segment = parts[2];
+  if (
+    !segment ||
+    segment === 'library.json' ||
+    segment === 'library.json.bak' ||
+    segment === 'library_backup.json'
+  ) {
+    return null;
+  }
+  return segment;
+};
+
+/**
+ * Clears ONLY account-owned private books stored under `Readest/NimiPrivate`
+ * (and their per-book TTS caches). Guest/device books, highlights, notes, and
+ * reading progress stored under `Readest/Books` are never wiped.
+ */
+export async function clearWebPrivateLibraryFiles(options?: {
+  keepAccountId?: string;
+}): Promise<string[]> {
+  if (typeof indexedDB === 'undefined') return [];
+  const keepAccountId = options?.keepAccountId;
+  const keepAccountDir = keepAccountId ? getWebPrivateBooksSubdir(keepAccountId) : null;
+  const keepPrefix = keepAccountDir ? `${keepAccountDir}/` : null;
+  const removedHashes = new Set<string>();
   const db = await openIndexedDB();
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<string[]>((resolve, reject) => {
     const transaction = db.transaction('files', 'readwrite');
     const store = transaction.objectStore('files');
-    const prefix = `${LOCAL_BOOKS_SUBDIR}/`;
-    store.delete(LOCAL_BOOKS_SUBDIR);
+    const prefix = `${NIMI_PRIVATE_SUBDIR}/`;
+    if (!keepPrefix) {
+      store.delete(NIMI_PRIVATE_SUBDIR);
+    }
+
+    const purgeTtsCacheForHash = (hash: string) => {
+      if (removedHashes.has(hash)) return;
+      removedHashes.add(hash);
+      const ttsDir = `Cache/tts-cache/${hash}`;
+      const ttsPrefix = `${ttsDir}/`;
+      store.delete(ttsDir);
+      const ttsRequest = store.openCursor(
+        IDBKeyRange.bound(ttsPrefix, `${ttsPrefix}\uffff`, false, true),
+      );
+      ttsRequest.onsuccess = () => {
+        const cursor = ttsRequest.result;
+        if (cursor) {
+          cursor.delete();
+          cursor.continue();
+        }
+      };
+    };
+
+    const stripLeakedAccountRows = (libraryPath: string) => {
+      const getReq = store.get(libraryPath);
+      getReq.onsuccess = () => {
+        const entry = getReq.result as { path: string; content: unknown } | undefined;
+        if (!entry || typeof entry.content !== 'string') return;
+        try {
+          const parsed = JSON.parse(entry.content) as unknown;
+          if (!Array.isArray(parsed)) return;
+          let changed = false;
+          const kept: unknown[] = [];
+          for (const item of parsed) {
+            if (
+              item &&
+              typeof item === 'object' &&
+              'nimiAccountId' in item &&
+              typeof (item as { nimiAccountId?: unknown }).nimiAccountId === 'string' &&
+              (item as { nimiAccountId: string }).nimiAccountId !== keepAccountId
+            ) {
+              changed = true;
+              const hash = (item as { hash?: unknown }).hash;
+              if (typeof hash === 'string' && hash) purgeTtsCacheForHash(hash);
+              continue;
+            }
+            kept.push(item);
+          }
+          if (changed) {
+            store.put({ path: libraryPath, content: JSON.stringify(kept) });
+          }
+        } catch {
+          // Leave unreadable files untouched so device data is never corrupted.
+        }
+      };
+    };
+
     const request = store.openCursor(IDBKeyRange.bound(prefix, `${prefix}\uffff`, false, true));
     request.onsuccess = () => {
       const cursor = request.result;
       if (cursor) {
-        cursor.delete();
+        const key = String(cursor.key);
+        const shouldKeep =
+          Boolean(keepPrefix) && (key === keepAccountDir || key.startsWith(keepPrefix!));
+        if (!shouldKeep) {
+          const hash = parsePrivateBookHashFromPath(key);
+          if (hash) purgeTtsCacheForHash(hash);
+          cursor.delete();
+        }
         cursor.continue();
       }
     };
+
+    const libraryFilename = getLibraryFilename();
+    stripLeakedAccountRows(`${LOCAL_BOOKS_SUBDIR}/${libraryFilename}`);
+    stripLeakedAccountRows(`${LOCAL_BOOKS_SUBDIR}/${libraryFilename}.bak`);
+
     transaction.oncomplete = () => {
       db.close();
-      resolve();
+      resolve(Array.from(removedHashes));
     };
     transaction.onerror = () => {
       db.close();
@@ -126,29 +448,70 @@ const indexedDBFileSystem: FileSystem = {
   async copyFile(srcPath: string, srcBase: BaseDir, dstPath: string, dstBase: BaseDir) {
     const { fp: srcFp } = this.resolvePath(srcPath, srcBase);
     const { fp: dstFp } = this.resolvePath(dstPath, dstBase);
+    const srcPrivateAccount = parsePrivateAccountFromFp(srcFp);
+    const dstPrivateAccount = parsePrivateAccountFromFp(dstFp);
+    const startEpoch = activeWebAccountEpoch;
+    if (srcPrivateAccount) assertPrivateAccountActive(srcPrivateAccount, startEpoch);
+    if (dstPrivateAccount) assertPrivateAccountActive(dstPrivateAccount, startEpoch);
     const db = await openIndexedDB();
+    try {
+      if (srcPrivateAccount) assertPrivateAccountActive(srcPrivateAccount, startEpoch);
+      if (dstPrivateAccount) assertPrivateAccountActive(dstPrivateAccount, startEpoch);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
 
     return new Promise<void>((resolve, reject) => {
       const transaction = db.transaction('files', 'readwrite');
       const store = transaction.objectStore('files');
       const getRequest = store.get(srcFp);
+      let failed = false;
 
       getRequest.onsuccess = () => {
         const data = getRequest.result;
-        if (data) {
-          store.put({ path: dstFp, content: data.content });
-          resolve();
-        } else {
+        if (!data) {
+          failed = true;
           reject(new Error(`File not found: ${srcFp}`));
+          return;
         }
+        try {
+          if (srcPrivateAccount) assertPrivateAccountActive(srcPrivateAccount, startEpoch);
+          if (dstPrivateAccount) assertPrivateAccountActive(dstPrivateAccount, startEpoch);
+        } catch (error) {
+          failed = true;
+          reject(error);
+          return;
+        }
+        store.put({ path: dstFp, content: data.content });
       };
 
-      getRequest.onerror = () => reject(getRequest.error);
+      getRequest.onerror = () => {
+        failed = true;
+        reject(getRequest.error);
+      };
+      transaction.oncomplete = () => {
+        db.close();
+        if (!failed) resolve();
+      };
+      transaction.onerror = () => {
+        db.close();
+        if (!failed) reject(transaction.error);
+      };
     });
   },
   async readFile(path: string, base: BaseDir, mode: 'text' | 'binary') {
     const { fp } = this.resolvePath(path, base);
+    const targetPrivateAccount = parsePrivateAccountFromFp(fp);
+    const startEpoch = activeWebAccountEpoch;
+    if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
     const db = await openIndexedDB();
+    try {
+      if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
 
     return new Promise<string | ArrayBuffer>((resolve, reject) => {
       const transaction = db.transaction('files', 'readonly');
@@ -156,6 +519,12 @@ const indexedDBFileSystem: FileSystem = {
       const request = store.get(fp);
 
       request.onsuccess = async () => {
+        try {
+          if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+        } catch (error) {
+          reject(error);
+          return;
+        }
         if (request.result) {
           const content = request.result.content;
           if (mode === 'text') {
@@ -184,28 +553,63 @@ const indexedDBFileSystem: FileSystem = {
       };
 
       request.onerror = () => reject(request.error);
+      transaction.oncomplete = () => db.close();
+      transaction.onerror = () => db.close();
     });
   },
   async writeFile(path: string, base: BaseDir, content: string | ArrayBuffer | File) {
     const { fp } = this.resolvePath(path, base);
-    const db = await openIndexedDB();
+    const targetPrivateAccount = parsePrivateAccountFromFp(fp);
+    const startEpoch = activeWebAccountEpoch;
+    if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
 
     if (content instanceof File) {
       content = await content.arrayBuffer();
+      if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
     }
+    const db = await openIndexedDB();
+    try {
+      if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+
     return new Promise<void>((resolve, reject) => {
       const transaction = db.transaction('files', 'readwrite');
       const store = transaction.objectStore('files');
 
+      try {
+        if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+      } catch (error) {
+        db.close();
+        reject(error);
+        return;
+      }
       store.put({ path: fp, content });
 
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
+      transaction.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      transaction.onerror = () => {
+        db.close();
+        reject(transaction.error);
+      };
     });
   },
   async removeFile(path: string, base: BaseDir) {
     const { fp } = this.resolvePath(path, base);
+    const targetPrivateAccount = parsePrivateAccountFromFp(fp);
+    const startEpoch = activeWebAccountEpoch;
+    if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
     const db = await openIndexedDB();
+    try {
+      if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
 
     return new Promise<void>((resolve, reject) => {
       const transaction = db.transaction('files', 'readwrite');
@@ -213,8 +617,14 @@ const indexedDBFileSystem: FileSystem = {
 
       store.delete(fp);
 
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
+      transaction.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      transaction.onerror = () => {
+        db.close();
+        reject(transaction.error);
+      };
     });
   },
   async createDir(path: string, base: BaseDir) {
@@ -222,30 +632,67 @@ const indexedDBFileSystem: FileSystem = {
   },
   async removeDir(path: string, base: BaseDir) {
     const { fp } = this.resolvePath(path, base);
+    const targetPrivateAccount = parsePrivateAccountFromFp(fp);
+    const startEpoch = activeWebAccountEpoch;
+    if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
     const db = await openIndexedDB();
+    try {
+      if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
 
     return new Promise<void>((resolve, reject) => {
       const transaction = db.transaction('files', 'readwrite');
       const store = transaction.objectStore('files');
       const request = store.getAll();
+      let failed = false;
 
       request.onsuccess = () => {
+        try {
+          if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+        } catch (error) {
+          failed = true;
+          reject(error);
+          return;
+        }
+        const cleanFp = fp.replace(/\/+$/, '');
         const files = request.result as { path: string }[];
         files.forEach((file) => {
-          if (file.path.startsWith(fp)) {
+          if (file.path === cleanFp || file.path.startsWith(`${cleanFp}/`)) {
             store.delete(file.path);
           }
         });
       };
 
-      transaction.oncomplete = () => resolve();
-      transaction.onerror = () => reject(transaction.error);
+      request.onerror = () => {
+        failed = true;
+        reject(request.error);
+      };
+      transaction.oncomplete = () => {
+        db.close();
+        if (!failed) resolve();
+      };
+      transaction.onerror = () => {
+        db.close();
+        if (!failed) reject(transaction.error);
+      };
     });
   },
   async readDir(path: string, base: BaseDir) {
     const { fp } = this.resolvePath(path, base);
+    const targetPrivateAccount = parsePrivateAccountFromFp(fp);
+    const startEpoch = activeWebAccountEpoch;
+    if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
     const prefix = fp.endsWith('/') ? fp : `${fp}/`;
     const db = await openIndexedDB();
+    try {
+      if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
 
     return new Promise<FileItem[]>((resolve, reject) => {
       const transaction = db.transaction('files', 'readonly');
@@ -256,6 +703,12 @@ const indexedDBFileSystem: FileSystem = {
       const request = store.getAll(IDBKeyRange.bound(prefix, `${prefix}\uffff`, false, true));
 
       request.onsuccess = () => {
+        try {
+          if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+        } catch (error) {
+          reject(error);
+          return;
+        }
         const files = request.result as { path: string; content: string | ArrayBuffer | Blob }[];
         resolve(
           files
@@ -275,11 +728,22 @@ const indexedDBFileSystem: FileSystem = {
       };
 
       request.onerror = () => reject(request.error);
+      transaction.oncomplete = () => db.close();
+      transaction.onerror = () => db.close();
     });
   },
   async exists(path: string, base: BaseDir) {
     const { fp } = this.resolvePath(path, base);
+    const targetPrivateAccount = parsePrivateAccountFromFp(fp);
+    const startEpoch = activeWebAccountEpoch;
+    if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
     const db = await openIndexedDB();
+    try {
+      if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
 
     return new Promise<boolean>((resolve, reject) => {
       const transaction = db.transaction('files', 'readonly');
@@ -288,11 +752,22 @@ const indexedDBFileSystem: FileSystem = {
 
       request.onsuccess = () => resolve(request.result !== undefined);
       request.onerror = () => reject(request.error);
+      transaction.oncomplete = () => db.close();
+      transaction.onerror = () => db.close();
     });
   },
   async stats(path: string, base: BaseDir) {
     const { fp } = this.resolvePath(path, base);
+    const targetPrivateAccount = parsePrivateAccountFromFp(fp);
+    const startEpoch = activeWebAccountEpoch;
+    if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
     const db = await openIndexedDB();
+    try {
+      if (targetPrivateAccount) assertPrivateAccountActive(targetPrivateAccount, startEpoch);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
 
     return new Promise((resolve, reject) => {
       const transaction = db.transaction('files', 'readonly');
@@ -325,6 +800,8 @@ const indexedDBFileSystem: FileSystem = {
       };
 
       request.onerror = () => reject(request.error);
+      transaction.oncomplete = () => db.close();
+      transaction.onerror = () => db.close();
     });
   },
 };
@@ -369,6 +846,454 @@ export class WebAppService extends BaseAppService {
 
   override resolvePath(fp: string, base: BaseDir): ResolvedPath {
     return this.fs.resolvePath(fp, base);
+  }
+
+  private isUnauthorizedPrivateBook(book: Book): boolean {
+    return Boolean(book.nimiAccountId && book.nimiAccountId !== activeWebAccountId);
+  }
+
+  private createBookPrivateFs(book: Book): FileSystem | null {
+    if (!book.nimiAccountId) return null;
+    const scope: PrivateFileSystemScope = {
+      accountId: book.nimiAccountId,
+      epoch: activeWebAccountEpoch,
+    };
+    return createPrivateScopedFileSystem(this.fs, () => scope);
+  }
+
+  private async removePrivateBookCopy(
+    accountId: string,
+    hash: string,
+    expectedEpoch: number,
+  ): Promise<void> {
+    if (activeWebAccountId !== accountId || activeWebAccountEpoch !== expectedEpoch) return;
+    const privatePrefix = getWebPrivateBooksSubdir(accountId);
+    const scopedFs = createPrivateScopedFileSystem(this.fs, () => ({
+      accountId,
+      epoch: expectedEpoch,
+    }));
+    const libraryPath = `${privatePrefix}/${getLibraryFilename()}`;
+    try {
+      await scopedFs.removeDir(`${privatePrefix}/${hash}`, 'None', true);
+      const existingPrivate = await safeLoadJSON<Book[]>(scopedFs, libraryPath, 'None', []);
+      const filtered = existingPrivate.filter((book) => book.hash !== hash);
+      if (filtered.length !== existingPrivate.length) {
+        await safeSaveJSON(scopedFs, libraryPath, 'None', filtered);
+      }
+    } catch (error) {
+      if (!(error instanceof PrivateStorageSessionAbortError)) {
+        console.warn('Failed to retire promoted private book copy:', hash, error);
+      }
+    }
+  }
+
+  override async importBook(
+    file: string | File,
+    books: Book[],
+    options: ImportBookOptions = {},
+  ): Promise<Book | null> {
+    const requestedAccountId = options.nimiAccountId;
+    const startEpoch = activeWebAccountEpoch;
+    if (requestedAccountId) {
+      assertPrivateAccountActive(requestedAccountId, startEpoch);
+    }
+
+    let activePrivateScope: PrivateFileSystemScope | null = requestedAccountId
+      ? { accountId: requestedAccountId, epoch: startEpoch }
+      : null;
+    const importFs = requestedAccountId
+      ? createPrivateScopedFileSystem(this.fs, () => activePrivateScope)
+      : this.fs;
+
+    const rollback: {
+      newlyRegisteredPrivateHash: string | null;
+      unregisteredPrivate: { accountId: string; epoch: number; hash: string } | null;
+    } = {
+      newlyRegisteredPrivateHash: null,
+      unregisteredPrivate: null,
+    };
+
+    try {
+      const imported = await BookSvc.importBook(importFs, file, books, {
+        saveBookConfig: async (book, config) => {
+          if (book.nimiAccountId) {
+            assertPrivateAccountActive(book.nimiAccountId, startEpoch);
+          }
+          await BookSvc.saveBookConfig(importFs, book, config);
+        },
+        generateCoverImageUrl: async (book) => {
+          if (book.nimiAccountId) {
+            assertPrivateAccountActive(book.nimiAccountId, startEpoch);
+          }
+          return BookSvc.generateCoverImageUrl(
+            {
+              fs: importFs,
+              appPlatform: this.appPlatform,
+              localBooksDir: this.localBooksDir,
+            },
+            book,
+          );
+        },
+        osPlatform: this.osPlatform,
+        ...options,
+        onPrepareBookStorage: (book) => {
+          if (book.nimiAccountId) {
+            const wasRegistered = isActiveWebPrivateBookHash(book.hash);
+            registerActiveWebPrivateBookHash(book.nimiAccountId, book.hash, startEpoch);
+            activePrivateScope = { accountId: book.nimiAccountId, epoch: startEpoch };
+            if (!wasRegistered) {
+              rollback.newlyRegisteredPrivateHash = book.hash;
+            }
+          } else {
+            activePrivateScope = null;
+            if (activeWebAccountId && isActiveWebPrivateBookHash(book.hash)) {
+              rollback.unregisteredPrivate = {
+                accountId: activeWebAccountId,
+                epoch: activeWebAccountEpoch,
+                hash: book.hash,
+              };
+              unregisterActiveWebPrivateBookHash(book.hash);
+            }
+          }
+        },
+      });
+
+      if (imported?.nimiAccountId) {
+        assertPrivateAccountActive(imported.nimiAccountId, startEpoch);
+      }
+
+      if (imported && rollback.unregisteredPrivate) {
+        await this.removePrivateBookCopy(
+          rollback.unregisteredPrivate.accountId,
+          rollback.unregisteredPrivate.hash,
+          rollback.unregisteredPrivate.epoch,
+        );
+      }
+
+      return imported;
+    } catch (error) {
+      if (rollback.newlyRegisteredPrivateHash) {
+        unregisterActiveWebPrivateBookHash(rollback.newlyRegisteredPrivateHash);
+      }
+      if (
+        rollback.unregisteredPrivate &&
+        activeWebAccountId === rollback.unregisteredPrivate.accountId &&
+        activeWebAccountEpoch === rollback.unregisteredPrivate.epoch
+      ) {
+        activeWebPrivateBookHashes.add(rollback.unregisteredPrivate.hash);
+      }
+      throw error;
+    }
+  }
+
+  override async deleteBook(book: Book, deleteAction: DeleteAction): Promise<void> {
+    if (this.isUnauthorizedPrivateBook(book)) return;
+    const scopedFs = this.createBookPrivateFs(book);
+    if (!scopedFs) {
+      return super.deleteBook(book, deleteAction);
+    }
+    try {
+      await CloudSvc.deleteBook(scopedFs, book, deleteAction);
+    } catch (error) {
+      if (error instanceof PrivateStorageSessionAbortError) return;
+      throw error;
+    }
+    if (deleteAction === 'cloud') return;
+    try {
+      const [downloads, cache, sessions] = await Promise.all([
+        import('@/services/tts/ttsDownloadManager'),
+        import('@/services/tts/providers/bookCacheStore'),
+        import('@/services/tts/TTSSessionManager'),
+      ]);
+      await downloads.ttsDownloadManager.removeBook(book.hash);
+      await sessions.ttsSessionManager.stopBook(book.hash, 'deleted');
+      await cache.clearBookTTSDownloads(this, book.hash);
+    } catch (err) {
+      console.warn('Failed to clear downloaded TTS audio for deleted book', err);
+    }
+  }
+
+  override async generateCoverImageUrl(book: Book): Promise<string> {
+    if (this.isUnauthorizedPrivateBook(book)) return '';
+    const scopedFs = this.createBookPrivateFs(book);
+    if (!scopedFs) {
+      return super.generateCoverImageUrl(book);
+    }
+    try {
+      return await BookSvc.generateCoverImageUrl(
+        { fs: scopedFs, appPlatform: this.appPlatform, localBooksDir: this.localBooksDir },
+        book,
+      );
+    } catch (error) {
+      if (error instanceof PrivateStorageSessionAbortError) return '';
+      throw error;
+    }
+  }
+
+  override async updateCoverImage(
+    book: Book,
+    imageUrl?: string,
+    imageFile?: string,
+  ): Promise<void> {
+    if (this.isUnauthorizedPrivateBook(book)) return;
+    const scopedFs = this.createBookPrivateFs(book);
+    if (!scopedFs) {
+      return super.updateCoverImage(book, imageUrl, imageFile);
+    }
+    try {
+      await BookSvc.updateCoverImage(
+        { fs: scopedFs, appPlatform: this.appPlatform, localBooksDir: this.localBooksDir },
+        book,
+        imageUrl,
+        imageFile,
+      );
+    } catch (error) {
+      if (!(error instanceof PrivateStorageSessionAbortError)) throw error;
+    }
+  }
+
+  override async isBookAvailable(book: Book): Promise<boolean> {
+    if (this.isUnauthorizedPrivateBook(book)) return false;
+    const scopedFs = this.createBookPrivateFs(book);
+    if (!scopedFs) {
+      return super.isBookAvailable(book);
+    }
+    try {
+      return await BookSvc.isBookAvailable(scopedFs, book);
+    } catch (error) {
+      if (error instanceof PrivateStorageSessionAbortError) return false;
+      throw error;
+    }
+  }
+
+  override async loadBookContent(book: Book): Promise<BookContent> {
+    if (this.isUnauthorizedPrivateBook(book)) {
+      throw new BookFileNotFoundError();
+    }
+    const scopedFs = this.createBookPrivateFs(book);
+    if (!scopedFs) {
+      return super.loadBookContent(book);
+    }
+    try {
+      return await BookSvc.loadBookContent(scopedFs, book);
+    } catch (error) {
+      if (error instanceof PrivateStorageSessionAbortError) {
+        throw new BookFileNotFoundError();
+      }
+      throw error;
+    }
+  }
+
+  override async loadBookConfig(book: Book, settings: SystemSettings): Promise<BookConfig> {
+    const emptyConfig = () => {
+      const globalViewSettings = {
+        ...settings.globalViewSettings,
+        ...(FIXED_LAYOUT_FORMATS.has(book.format) ? DEFAULT_FIXED_LAYOUT_VIEW_SETTINGS : {}),
+      };
+      return deserializeConfig('{}', globalViewSettings, DEFAULT_BOOK_SEARCH_CONFIG);
+    };
+    if (this.isUnauthorizedPrivateBook(book)) {
+      return emptyConfig();
+    }
+    const scopedFs = this.createBookPrivateFs(book);
+    if (!scopedFs) {
+      return super.loadBookConfig(book, settings);
+    }
+    try {
+      return await BookSvc.loadBookConfig(scopedFs, book, settings);
+    } catch (error) {
+      if (error instanceof PrivateStorageSessionAbortError) {
+        return emptyConfig();
+      }
+      throw error;
+    }
+  }
+
+  override async saveBookConfig(book: Book, config: BookConfig, settings?: SystemSettings) {
+    if (this.isUnauthorizedPrivateBook(book)) return;
+    const scopedFs = this.createBookPrivateFs(book);
+    if (scopedFs) {
+      try {
+        await BookSvc.saveBookConfig(scopedFs, book, config, settings);
+      } catch (error) {
+        if (!(error instanceof PrivateStorageSessionAbortError)) throw error;
+      }
+      return;
+    }
+    return super.saveBookConfig(book, config, settings);
+  }
+
+  override async loadBookNav(book: Book): Promise<BookNav | null> {
+    if (this.isUnauthorizedPrivateBook(book)) return null;
+    const scopedFs = this.createBookPrivateFs(book);
+    if (!scopedFs) {
+      return super.loadBookNav(book);
+    }
+    try {
+      return await BookSvc.loadBookNav(scopedFs, book);
+    } catch (error) {
+      if (error instanceof PrivateStorageSessionAbortError) return null;
+      throw error;
+    }
+  }
+
+  override async saveBookNav(book: Book, nav: BookNav): Promise<void> {
+    if (this.isUnauthorizedPrivateBook(book)) return;
+    const scopedFs = this.createBookPrivateFs(book);
+    if (scopedFs) {
+      try {
+        await BookSvc.saveBookNav(scopedFs, book, nav);
+      } catch (error) {
+        if (!(error instanceof PrivateStorageSessionAbortError)) throw error;
+      }
+      return;
+    }
+    return super.saveBookNav(book, nav);
+  }
+
+  override async loadLibraryBooks(): Promise<Book[]> {
+    const rawDeviceBooks = await super.loadLibraryBooks();
+    const deviceBooks = rawDeviceBooks.filter((book) => !book.nimiAccountId);
+
+    const accountId = getActiveWebAccountId();
+    const startEpoch = activeWebAccountEpoch;
+    if (!accountId) {
+      return deviceBooks;
+    }
+
+    const privatePrefix = getWebPrivateBooksSubdir(accountId);
+    const scopedFs = createPrivateScopedFileSystem(this.fs, () => ({
+      accountId,
+      epoch: startEpoch,
+    }));
+    let rawPrivateBooks: Book[] = [];
+    try {
+      rawPrivateBooks = await safeLoadJSON<Book[]>(
+        scopedFs,
+        `${privatePrefix}/${getLibraryFilename()}`,
+        'None',
+        [],
+      );
+    } catch (error) {
+      if (error instanceof PrivateStorageSessionAbortError) return deviceBooks;
+      throw error;
+    }
+    if (getActiveWebAccountId() !== accountId || activeWebAccountEpoch !== startEpoch) {
+      return deviceBooks;
+    }
+
+    const liveDeviceHashes = new Set(
+      deviceBooks.filter((book) => !book.deletedAt).map((book) => book.hash),
+    );
+    const privateBooks: Book[] = [];
+    for (const book of rawPrivateBooks) {
+      if (liveDeviceHashes.has(book.hash)) {
+        activeWebPrivateBookHashes.delete(book.hash);
+        continue;
+      }
+      book.nimiAccountId = accountId;
+      activeWebPrivateBookHashes.add(book.hash);
+      privateBooks.push(book);
+    }
+
+    if (privateBooks.length === 0) {
+      return deviceBooks;
+    }
+
+    try {
+      for (let i = 0; i < privateBooks.length; i += COVER_CONCURRENCY) {
+        await Promise.all(
+          privateBooks.slice(i, i + COVER_CONCURRENCY).map(async (book) => {
+            book.coverImageUrl = await BookSvc.generateCoverImageUrl(
+              { fs: scopedFs, appPlatform: this.appPlatform, localBooksDir: this.localBooksDir },
+              book,
+            );
+            book.updatedAt ??= book.lastUpdated || Date.now();
+          }),
+        );
+      }
+    } catch (error) {
+      if (error instanceof PrivateStorageSessionAbortError) return deviceBooks;
+      throw error;
+    }
+    if (getActiveWebAccountId() !== accountId || activeWebAccountEpoch !== startEpoch) {
+      return deviceBooks;
+    }
+
+    const privateHashes = new Set(privateBooks.map((book) => book.hash));
+    const visibleDeviceBooks = deviceBooks.filter(
+      (book) => !(book.deletedAt && privateHashes.has(book.hash)),
+    );
+    return [...visibleDeviceBooks, ...privateBooks];
+  }
+
+  override async saveLibraryBooks(books: Book[], options?: SaveLibraryBooksOptions): Promise<void> {
+    const deviceBooks = books.filter((book) => !book.nimiAccountId);
+    const accountId = getActiveWebAccountId();
+    const startEpoch = activeWebAccountEpoch;
+    const privateBooks = accountId ? books.filter((book) => book.nimiAccountId === accountId) : [];
+
+    if (options?.replace || deviceBooks.length > 0 || privateBooks.length === 0) {
+      await super.saveLibraryBooks(deviceBooks, options);
+    }
+
+    if (!accountId || activeWebAccountId !== accountId || activeWebAccountEpoch !== startEpoch) {
+      return;
+    }
+
+    const liveDeviceHashes = new Set(
+      deviceBooks.filter((book) => !book.deletedAt).map((book) => book.hash),
+    );
+
+    if (!options?.replace && privateBooks.length === 0 && liveDeviceHashes.size === 0) {
+      return;
+    }
+
+    const privatePrefix = getWebPrivateBooksSubdir(accountId);
+    const libraryPath = `${privatePrefix}/${getLibraryFilename()}`;
+    const scopedFs = createPrivateScopedFileSystem(this.fs, () => ({
+      accountId,
+      epoch: startEpoch,
+    }));
+
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      const incomingPrivate = privateBooks.map(({ coverImageUrl, ...rest }) => ({
+        ...rest,
+        nimiAccountId: accountId,
+      }));
+
+      assertPrivateAccountActive(accountId, startEpoch);
+      for (const book of incomingPrivate) {
+        activeWebPrivateBookHashes.add(book.hash);
+      }
+
+      if (options?.replace) {
+        await safeSaveJSON(scopedFs, libraryPath, 'None', incomingPrivate);
+        return;
+      }
+
+      const existingPrivate = await safeLoadJSON<Book[]>(scopedFs, libraryPath, 'None', []);
+      assertPrivateAccountActive(accountId, startEpoch);
+
+      if (incomingPrivate.length === 0) {
+        // Only rewrite private index if a promoted live device book left a stale private row.
+        const filtered = existingPrivate.filter((book) => !liveDeviceHashes.has(book.hash));
+        if (filtered.length !== existingPrivate.length) {
+          await safeSaveJSON(scopedFs, libraryPath, 'None', filtered);
+        }
+        return;
+      }
+
+      const merged = new Map<string, Book>();
+      for (const book of existingPrivate) {
+        if (!liveDeviceHashes.has(book.hash)) merged.set(book.hash, book);
+      }
+      for (const book of incomingPrivate) merged.set(book.hash, book);
+      await safeSaveJSON(scopedFs, libraryPath, 'None', Array.from(merged.values()));
+    } catch (error) {
+      if (!(error instanceof PrivateStorageSessionAbortError)) throw error;
+    }
   }
 
   async setCustomRootDir() {
