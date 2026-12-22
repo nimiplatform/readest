@@ -10,6 +10,18 @@ export class WebDatabaseService implements DatabaseService {
   }
 
   static async open(path: string, opts?: DatabaseOpts): Promise<WebDatabaseService> {
+    const isBrowserLike =
+      typeof globalThis !== 'undefined' &&
+      ('window' in globalThis ||
+        typeof (globalThis as { WorkerGlobalScope?: unknown }).WorkerGlobalScope !== 'undefined');
+    if (
+      isBrowserLike &&
+      (globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer === 'undefined')
+    ) {
+      throw new Error(
+        'OPFS SQLite search database requires cross-origin isolation (SharedArrayBuffer).',
+      );
+    }
     const mod = await import('@readest/turso-database-wasm/webpack');
     const db = await mod.connect(path, opts);
     return new WebDatabaseService(db);

@@ -511,11 +511,17 @@ const indexedDBFileSystem: FileSystem = {
     }
   },
   async getBlobURL(path: string, base: BaseDir) {
+    if (isValidURL(path)) {
+      return path;
+    }
     try {
       const content = await this.readFile(path, base, 'binary');
       return URL.createObjectURL(new Blob([content]));
-    } catch {
-      return path;
+    } catch (error) {
+      if (error instanceof PrivateStorageSessionAbortError) {
+        throw error;
+      }
+      return '';
     }
   },
   async getImageURL(path: string) {
