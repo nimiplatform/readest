@@ -5,6 +5,7 @@ import { useEnv } from '@/context/EnvContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { saveSysSettings } from '@/helpers/settings';
 import { StatisticsDb } from '@/services/statistics/statisticsDb';
+import { isCrossOriginIsolationRequiredError } from '@/services/database/webDatabaseService';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { Book } from '@/types/book';
 import type { BookStats, StatBook } from '@/types/statistics';
@@ -32,6 +33,7 @@ const BookStatsSection: React.FC<BookStatsSectionProps> = ({ book }) => {
   const [db, setDb] = useState<StatisticsDb | null>(null);
   // undefined while loading, null when the book has no statistics
   const [stats, setStats] = useState<BookStats | null | undefined>(undefined);
+  const [errorReason, setErrorReason] = useState<'coi-unavailable' | 'error' | null>(null);
   // the other entries, while one is picked to merge into this book
   const [others, setOthers] = useState<BookStats[] | null>(null);
   const [action, setAction] = useState<BookStatsAction | null>(null);
@@ -43,6 +45,7 @@ const BookStatsSection: React.FC<BookStatsSectionProps> = ({ book }) => {
 
   const load = useCallback(async () => {
     if (!appService) return;
+    setErrorReason(null);
     const opened = await StatisticsDb.open(appService);
     const [entry] = await opened.getBookStats(book.hash);
     setDb(opened);
@@ -50,7 +53,22 @@ const BookStatsSection: React.FC<BookStatsSectionProps> = ({ book }) => {
   }, [appService, book.hash]);
 
   useEffect(() => {
-    load().catch((err) => console.error('Failed to load book statistics:', err));
+    let cancelled = false;
+    load().catch((err) => {
+      if (cancelled) return;
+      if (isCrossOriginIsolationRequiredError(err)) {
+        console.warn('Book reading statistics unavailable without cross-origin isolation:', err);
+        setErrorReason('coi-unavailable');
+        setStats(null);
+        return;
+      }
+      console.error('Failed to load book statistics:', err);
+      setErrorReason('error');
+      setStats(null);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [load]);
 
   const toggleCollapse = () => {
@@ -89,9 +107,17 @@ const BookStatsSection: React.FC<BookStatsSectionProps> = ({ book }) => {
         </span>
         {collapsed ? <MdExpandMore className='h-5 w-5' /> : <MdExpandLess className='h-5 w-5' />}
       </button>
-      {!collapsed && stats !== undefined && (
+      {!collapsed && (stats !== undefined || errorReason !== null) && (
         <div className='px-4 py-1'>
-          {others ? (
+          {errorReason === 'coi-unavailable' ? (
+            <p className='text-neutral-content text-sm'>
+              {_(
+                'Reading statistics require cross-origin isolation in this browser or the desktop app.',
+              )}
+            </p>
+          ) : errorReason === 'error' ? (
+            <p className='text-neutral-content text-sm'>{_('Failed to load reading statistics')}</p>
+          ) : others ? (
             <BookStatsPicker
               prompt={_('Merge another entry into this book:')}
               books={others}

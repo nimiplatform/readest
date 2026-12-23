@@ -2,6 +2,24 @@ import { DatabaseService, DatabaseExecResult, DatabaseRow, DatabaseOpts } from '
 
 type WasmDatabase = import('@readest/turso-database-wasm/webpack').Database;
 
+export class CrossOriginIsolationRequiredError extends Error {
+  constructor(
+    message = 'Local SQLite database requires cross-origin isolation (SharedArrayBuffer).',
+  ) {
+    super(message);
+    this.name = 'CrossOriginIsolationRequiredError';
+  }
+}
+
+export function isCrossOriginIsolationRequiredError(error: unknown): boolean {
+  return (
+    error instanceof CrossOriginIsolationRequiredError ||
+    (error instanceof Error &&
+      (error.name === 'CrossOriginIsolationRequiredError' ||
+        /cross-origin isolation \(SharedArrayBuffer\)/i.test(error.message)))
+  );
+}
+
 export class WebDatabaseService implements DatabaseService {
   private db: WasmDatabase;
 
@@ -18,9 +36,7 @@ export class WebDatabaseService implements DatabaseService {
       isBrowserLike &&
       (globalThis.crossOriginIsolated !== true || typeof SharedArrayBuffer === 'undefined')
     ) {
-      throw new Error(
-        'OPFS SQLite search database requires cross-origin isolation (SharedArrayBuffer).',
-      );
+      throw new CrossOriginIsolationRequiredError();
     }
     const mod = await import('@readest/turso-database-wasm/webpack');
     const db = await mod.connect(path, opts);

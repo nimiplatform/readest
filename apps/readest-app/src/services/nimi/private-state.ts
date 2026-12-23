@@ -1,12 +1,15 @@
 import { clearCompletedSearchSnapshot } from '@/app/library/utils/searchSnapshot';
 import { clearLibrarySearchHistory } from '@/app/library/utils/searchHistory';
+import { clearMedianPageDurationsCache } from '@/hooks/useMedianPageDurationSecs';
 import { aiStore } from '@/services/ai/storage/aiStore';
 import { releaseContextDictionaryMemory } from '@/services/dictionaries/contextDictionary';
 import environmentConfig, { getInitializedAppService } from '@/services/environment';
+import { StatisticsDb } from '@/services/statistics/statisticsDb';
 import {
   clearCache as clearTranslationCache,
   releaseTranslationMemory,
 } from '@/services/translators/cache';
+import { resetXRayStore } from '@/services/xray/store';
 import {
   clearWebPrivateLibraryFiles,
   flushDetachedWebPrivateLibraryBooks,
@@ -160,6 +163,14 @@ export async function clearPrivateReadestState(options: {
 
   cancelPendingWebAccountLibraryHydration();
   setActiveWebAccountId(null);
+  clearMedianPageDurationsCache();
+  // Release active per-account OPFS SQLite handles immediately (persisted
+  // account DB files remain isolated on disk for Plan A sign-back-in).
+  const pendingDbCloses = [StatisticsDb.reset(), resetXRayStore()].filter(
+    (task): task is Promise<void> => task !== null,
+  );
+  const closePrivateDatabasesTask =
+    pendingDbCloses.length > 0 ? Promise.allSettled(pendingDbCloses) : null;
 
   useBookDataStore.setState({ booksData: {} });
   useLibraryStore.setState(useLibraryStore.getInitialState(), true);
@@ -176,6 +187,9 @@ export async function clearPrivateReadestState(options: {
     }
     if (flushTask) {
       await flushTask;
+    }
+    if (closePrivateDatabasesTask) {
+      await closePrivateDatabasesTask;
     }
 
     if (persistedScope === 'none') {
@@ -237,11 +251,20 @@ export async function clearCurrentAccountLocalLibrary(accountId: string): Promis
   clearCompletedSearchSnapshot();
   clearLibrarySearchHistory('text');
   clearLibrarySearchHistory('books');
+  clearMedianPageDurationsCache();
   resetAIChatStore();
   useBookDataStore.setState({ booksData: {} });
   useReaderStore.setState(useReaderStore.getInitialState(), true);
   useReaderProgressStore.setState({ progresses: {}, previews: {} });
   useNotebookDocumentStore.getState().reset();
+
+  const pendingDbCloses = [StatisticsDb.reset(), resetXRayStore()].filter(
+    (task): task is Promise<void> => task !== null,
+  );
+  if (pendingDbCloses.length > 0) {
+    await Promise.allSettled(pendingDbCloses);
+    assertCurrentAccount();
+  }
 
   const removedHashes = await clearWebPrivateLibraryFiles({ onlyAccountId: normalized });
 

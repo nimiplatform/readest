@@ -5,6 +5,7 @@ import { useEnv } from '@/context/EnvContext';
 import { useAuth } from '@/context/AuthContext';
 import { useTranslation } from '@/hooks/useTranslation';
 import { StatisticsDb } from '@/services/statistics/statisticsDb';
+import { isCrossOriginIsolationRequiredError } from '@/services/database/webDatabaseService';
 import { useLibraryStore } from '@/store/libraryStore';
 import type { AppService } from '@/types/system';
 import { isSyncCategoryEnabled } from '@/services/sync/syncCategories';
@@ -120,7 +121,7 @@ const ReadingStatsContent: React.FC<ReadingStatsContentProps> = ({ page, onPage 
   const { appService } = useEnv();
   const { user } = useAuth();
   const [stats, setStats] = useState<ReadingStats | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failureReason, setFailureReason] = useState<'coi-unavailable' | 'error' | null>(null);
   // Statistics by Book is checking entries to merge or delete (#7812).
   const [selecting, setSelecting] = useState(false);
   // The language the Reading Speed page shows.
@@ -168,15 +169,34 @@ const ReadingStatsContent: React.FC<ReadingStatsContentProps> = ({ page, onPage 
         }
       })
       .catch((err) => {
+        if (isCrossOriginIsolationRequiredError(err)) {
+          console.warn('Reading statistics unavailable without cross-origin isolation:', err);
+          if (!cancelled) setFailureReason('coi-unavailable');
+          return;
+        }
         console.error('Failed to load reading stats:', err);
-        if (!cancelled) setFailed(true);
+        if (!cancelled) setFailureReason('error');
       });
     return () => {
       cancelled = true;
     };
   }, [appService, user]);
 
-  if (failed) {
+  if (failureReason === 'coi-unavailable') {
+    return (
+      <div className='mx-auto flex max-w-md flex-col gap-2 py-10 text-center'>
+        <p className='text-base-content font-medium'>
+          {_('Reading statistics are unavailable in this browser context')}
+        </p>
+        <p className='text-base-content/70 text-sm'>
+          {_(
+            'Local Web reading statistics require cross-origin isolation (SharedArrayBuffer). Open Readest in a cross-origin isolated browser host or the desktop app to track reading time and pages. Reading, highlights, notes, and full-text search continue to work normally.',
+          )}
+        </p>
+      </div>
+    );
+  }
+  if (failureReason === 'error') {
     return (
       <p className='text-base-content/70 py-10 text-center'>
         {_('Failed to load reading statistics')}

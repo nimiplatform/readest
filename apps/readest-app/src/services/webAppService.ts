@@ -310,6 +310,67 @@ const parsePrivateBookHashFromPath = (path: string): string | null => {
   return segment;
 };
 
+const OPFS_PRIVATE_PREFIX = `${NIMI_PRIVATE_SUBDIR.replace(/[/\\]+/g, '_')}_`;
+
+const encodeOpfsAccountSegment = (accountId: string): string =>
+  encodeURIComponent(accountId).replace(/_/g, '%5F');
+
+const toOpfsDatabaseName = (fullPath: string): string => {
+  const privatePrefix = `${NIMI_PRIVATE_SUBDIR}/`;
+  if (fullPath.startsWith(privatePrefix)) {
+    const rest = fullPath.slice(privatePrefix.length);
+    const slash = rest.indexOf('/');
+    if (slash !== -1) {
+      const rawSegment = rest.slice(0, slash);
+      const remainder = rest.slice(slash + 1);
+      let accountId: string;
+      try {
+        accountId = decodeURIComponent(rawSegment);
+      } catch {
+        accountId = rawSegment;
+      }
+      const flatRemainder = remainder.replace(/[/\\]+/g, '_').replace(/^_+/, '');
+      return `${OPFS_PRIVATE_PREFIX}${encodeOpfsAccountSegment(accountId)}_${flatRemainder}`;
+    }
+  }
+  return fullPath.replace(/[/\\]+/g, '_').replace(/^_+/, '');
+};
+
+async function clearWebPrivateOpfsFiles(options: {
+  onlyAccountId: string | null;
+  keepAccountId: string | null;
+}): Promise<void> {
+  if (typeof navigator === 'undefined' || !navigator.storage?.getDirectory) return;
+  try {
+    const root = await navigator.storage.getDirectory();
+    const iterable = root as unknown as {
+      entries?: () => AsyncIterableIterator<[string, { kind: string }]>;
+    };
+    if (typeof iterable.entries !== 'function') return;
+    const onlyPrefix = options.onlyAccountId
+      ? `${OPFS_PRIVATE_PREFIX}${encodeOpfsAccountSegment(options.onlyAccountId)}_`
+      : null;
+    const keepPrefix =
+      !onlyPrefix && options.keepAccountId
+        ? `${OPFS_PRIVATE_PREFIX}${encodeOpfsAccountSegment(options.keepAccountId)}_`
+        : null;
+    const toRemove: string[] = [];
+    for await (const [name] of iterable.entries()) {
+      if (!name.startsWith(OPFS_PRIVATE_PREFIX)) continue;
+      if (onlyPrefix) {
+        if (name.startsWith(onlyPrefix)) toRemove.push(name);
+      } else if (!keepPrefix || !name.startsWith(keepPrefix)) {
+        toRemove.push(name);
+      }
+    }
+    for (const name of toRemove) {
+      await root.removeEntry(name, { recursive: true }).catch(() => {});
+    }
+  } catch {
+    // Best-effort OPFS cleanup when storage directory is unavailable or restricted.
+  }
+}
+
 /**
  * Clears ONLY account-owned private books stored under `Readest/NimiPrivate`
  * (and their per-book TTS caches). When `onlyAccountId` is provided, only that
@@ -427,7 +488,10 @@ export async function clearWebPrivateLibraryFiles(options?: {
       ) {
         activeWebPrivateBookHashes.clear();
       }
-      resolve(Array.from(removedHashes));
+      void clearWebPrivateOpfsFiles({ onlyAccountId, keepAccountId }).then(
+        () => resolve(Array.from(removedHashes)),
+        () => resolve(Array.from(removedHashes)),
+      );
     };
     transaction.onerror = () => {
       db.close();
@@ -1503,20 +1567,36 @@ export class WebAppService extends BaseAppService {
     base: BaseDir,
     opts?: DatabaseOpts,
   ): Promise<DatabaseService> {
-    const fullPath = await this.resolveFilePath(path, base);
+    const capturedAccountId = activeWebAccountId;
+    const capturedEpoch = activeWebAccountEpoch;
     // OPFS `getFileHandle` rejects names containing path separators, and the
     // Turso WASM connector passes the whole string as a single OPFS handle
     // name without traversing directories. Flatten to a safe single segment.
-    const opfsName = fullPath.replace(/[/\\]+/g, '_').replace(/^_+/, '');
+    const opfsName = await this.opfsDatabaseName(path, base);
+    const isPrivateDb = opfsName.startsWith(OPFS_PRIVATE_PREFIX);
+    const assertSessionStillActive = () => {
+      if (
+        isPrivateDb &&
+        (!capturedAccountId ||
+          activeWebAccountId !== capturedAccountId ||
+          activeWebAccountEpoch !== capturedEpoch)
+      ) {
+        throw new PrivateStorageSessionAbortError(
+          'Nimi session changed before the private database could be opened.',
+        );
+      }
+    };
     const { WebDatabaseService } = await import('./database/webDatabaseService');
     const db = await WebDatabaseService.open(opfsName, opts);
     const { migrate } = await import('./database/migrate');
     const { getMigrations } = await import('./database/migrations');
     try {
+      assertSessionStillActive();
       await migrate(db, getMigrations(schema));
+      assertSessionStillActive();
       return db;
     } catch (error) {
-      await db.close();
+      await db.close().catch(() => {});
       throw error;
     }
   }
@@ -1531,8 +1611,27 @@ export class WebAppService extends BaseAppService {
   }
 
   private async opfsDatabaseName(path: string, base: BaseDir): Promise<string> {
-    const fullPath = await this.resolveFilePath(path, base);
-    return fullPath.replace(/[/\\]+/g, '_').replace(/^_+/, '');
+    const normalizedPath = path.replace(/^[/\\]+/, '');
+    if (activeWebAccountId) {
+      if (base === 'Data') {
+        return toOpfsDatabaseName(
+          `${getWebPrivateAccountDir(activeWebAccountId)}/Data/${normalizedPath}`,
+        );
+      }
+      if (base === 'Cache' && normalizedPath.startsWith('tts-cache/')) {
+        const hash = extractFirstPathSegment(normalizedPath.slice('tts-cache/'.length));
+        if (hash && activeWebPrivateBookHashes.has(hash)) {
+          return toOpfsDatabaseName(
+            `${getWebPrivateAccountDir(activeWebAccountId)}/Cache/${normalizedPath}`,
+          );
+        }
+      }
+    }
+    const fullPath =
+      base === 'Books' || base === 'None'
+        ? this.fs.resolvePath(path, base).fp
+        : await this.resolveFilePath(path, base);
+    return toOpfsDatabaseName(fullPath);
   }
 
   override async databaseExists(path: string, base: BaseDir): Promise<boolean> {

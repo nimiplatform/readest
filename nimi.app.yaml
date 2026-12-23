@@ -9,6 +9,7 @@ carriers:
 surface_tone: auto
 access_mode: guest-preview
 routing_mode: static-pages
+cross_origin_isolation: true
 locales:
   en:
     display_name: Readest

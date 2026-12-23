@@ -30,6 +30,21 @@ export const __resetXRayStoreForTests = () => {
   cached = null;
 };
 
+/**
+ * Release the shared X-Ray database handle and in-memory cache across Nimi Web
+ * account switches, sign-out, revocation, or explicit account clears.
+ */
+export const resetXRayStore = (): Promise<void> | null => {
+  const pending = opening;
+  opening = null;
+  cached = null;
+  if (!pending) return null;
+  return (async () => {
+    const db = await pending.catch(() => null);
+    await db?.close().catch(() => {});
+  })();
+};
+
 const load = async (appService: AppService, bookHash: string) => {
   if (cached?.bookHash === bookHash) return cached;
   const db = await openDb(appService);

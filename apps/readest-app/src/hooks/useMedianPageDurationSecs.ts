@@ -7,10 +7,14 @@ import { StatisticsDb } from '@/services/statistics/statisticsDb';
 export const LibraryPageDurationsContext = createContext<
   Readonly<Record<string, number>> | undefined
 >(undefined);
-const libraryLoads = new WeakMap<
+let libraryLoads = new WeakMap<
   AppService,
   { books: Book[]; promise: Promise<Record<string, number>> }
 >();
+
+export const clearMedianPageDurationsCache = (): void => {
+  libraryLoads = new WeakMap();
+};
 
 /**
  * Median seconds-per-page for a book, read from its reading statistics, or

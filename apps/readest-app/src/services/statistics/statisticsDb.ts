@@ -117,6 +117,27 @@ export class StatisticsDb {
   }
 
   /**
+   * Release the shared per-tab connection (checkpointing + closing the OPFS
+   * access handle) so account sign-out, switch, revocation, or explicit clear
+   * never leaks handles or cached DB bindings across Nimi Web accounts.
+   */
+  static reset(): Promise<void> | null {
+    const pending = sharedDb;
+    sharedDb = null;
+    if (!pending) return null;
+    return (async () => {
+      const opened = await pending.catch(() => null);
+      if (!opened) return;
+      try {
+        await opened.checkpoint();
+      } catch {
+        // best-effort — checkpoint failure must not leave the OPFS handle open
+      }
+      await opened.db.close().catch(() => {});
+    })();
+  }
+
+  /**
    * Fold the WAL into the main db file and truncate it. The Turso engine does
    * NOT implement `PRAGMA wal_autocheckpoint` (so there's no auto threshold to
    * rely on), but `wal_checkpoint(TRUNCATE)` works — verified folding a 688 KB
