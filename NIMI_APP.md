@@ -10,4 +10,4 @@ Import a DRM-free ebook from **Library → Import Books**, then open its cover t
 
 **Other ways to use your library.** A folder added for reading stays read-only. Nearby BookDrop starts off and lets you choose which transfers to accept. Moving the library root or writing notes directly to an Obsidian vault requires the original native app. Use that app for Pagebound as well. Notion export and Hardcover require server routes unavailable in this edition, and cloud-drive sign-in depends on the provider registering its callback.
 
-Readest is developed by Bilingify LLC and the Readest contributors under AGPL-3.0-or-later. [Reading guide](https://readest.com/docs) · [Report an issue](https://github.com/nimiplatform/readest/issues)
+Readest is developed by Bilingify LLC and the Readest contributors under AGPL-3.0-or-later. [Reading guide](https://readest.com/docs) · [Report an issue](https://github.com/nimiplatform/nimi/issues)

@@ -10,4 +10,4 @@
 
 **其他书库功能。** 添加用于阅读的文件夹保持只读。附近传书默认关闭，可自行选择接收哪些图书。迁移书库目录、直接写入 Obsidian 仓库和同步 Pagebound 进度需要使用原生版。此版本无法使用 Notion 导出与 Hardcover 所需的服务端接口；网盘登录取决于服务方是否登记了相应的回调地址。
 
-Readest 由 Bilingify LLC 与 Readest 贡献者开发，采用 AGPL-3.0-or-later 许可。[阅读帮助](https://readest.com/docs) · [反馈问题](https://github.com/nimiplatform/readest/issues)
+Readest 由 Bilingify LLC 与 Readest 贡献者开发，采用 AGPL-3.0-or-later 许可。[阅读帮助](https://readest.com/docs) · [反馈问题](https://github.com/nimiplatform/nimi/issues)

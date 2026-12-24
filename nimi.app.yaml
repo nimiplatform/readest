@@ -109,7 +109,7 @@ metadata:
   release_notes: RELEASE_NOTES.md
   author: Bilingify LLC and Readest contributors
   homepage_url: https://github.com/nimiplatform/readest
-  support_url: https://github.com/nimiplatform/readest/issues
+  support_url: https://github.com/nimiplatform/nimi/issues
   storefront:
     schema_version: 2
     default_locale: en
