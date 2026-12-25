@@ -1,3 +1,7 @@
+# Readest 0.12.28 for Nimi
+
+- Fix Windows short-path normalization in the git worktree test and publish dual-platform macOS and Windows desktop release.
+
 # Readest 0.12.27 for Nimi
 
 - Import books, adjust the reading view, bookmark a passage and add notes.

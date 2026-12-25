@@ -36,8 +36,8 @@ const divergedRepo = (prLine: string, mainLine: string) => {
   dirs.push(cwd);
   git(cwd, 'init -q -b main');
   // Every command below must act on this repository and nothing else.
-  expect(fs.realpathSync(git(cwd, 'rev-parse --absolute-git-dir'))).toBe(
-    fs.realpathSync(path.join(cwd, '.git')),
+  expect(fs.realpathSync.native(git(cwd, 'rev-parse --absolute-git-dir'))).toBe(
+    fs.realpathSync.native(path.join(cwd, '.git')),
   );
   git(cwd, 'config user.email test@example.com');
   git(cwd, 'config user.name Test');
